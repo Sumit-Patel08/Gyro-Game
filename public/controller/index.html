@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>LocalWheel — Steering Controller</title>
+    <link rel="stylesheet" href="/controller/controller.css" />
+  </head>
+  <body>
+    <!-- Tap-to-Connect & iOS Motion Permission Overlay -->
+    <div id="startOverlay" class="overlay">
+      <div class="overlay-card">
+        <div class="brand-row">
+          <div class="badge-mark">LW</div>
+          <div>
+            <h1>LocalWheel Controller</h1>
+            <p id="overlayRoomLabel" class="sub">Room: ------</p>
+          </div>
+        </div>
+
+        <p id="overlayDesc" class="overlay-desc">
+          Hold your phone in <strong>landscape</strong> like a steering wheel. Tap below to pair, keep screen awake, and enable iOS motion sensors.
+        </p>
+
+        <form id="manualJoinForm" class="manual-form hidden">
+          <label for="manualRoomInput">Enter Room Code from Desktop Screen</label>
+          <div class="form-row">
+            <input
+              id="manualRoomInput"
+              type="text"
+              maxlength="12"
+              placeholder="e.g. A7K9P2"
+              autocomplete="off"
+              autocapitalize="characters"
+            />
+          </div>
+        </form>
+
+        <button id="enableSensorsBtn" class="primary-cta" type="button">
+          Tap to Connect &amp; Enable Motion Sensors
+        </button>
+
+        <button id="useTouchFallbackBtn" class="secondary-cta" type="button">
+          Use Touch Steering Instead (No Gyro)
+        </button>
+
+        <div id="overlayStatus" class="overlay-status"></div>
+      </div>
+    </div>
+
+    <!-- Portrait Warning Banner (non-blocking if user prefers, encourages landscape) -->
+    <div id="rotateNotice" class="rotate-notice hidden">
+      <span>Rotate phone to Landscape for steering wheel mode</span>
+    </div>
+
+    <!-- Main Landscape Cockpit -->
+    <main class="cockpit">
+      <!-- Top Telemetry Bar -->
+      <header class="telemetry-bar">
+        <div class="bar-left">
+          <span id="connDot" class="conn-dot conn-pending"></span>
+          <span id="roomBadge" class="meta-chip">ROOM ------</span>
+          <span id="pingBadge" class="meta-chip">-- ms</span>
+          <span id="wakeBadge" class="meta-chip">Wake: --</span>
+        </div>
+
+        <div class="steer-gauge-wrap" aria-label="Steering output gauge">
+          <div class="steer-labels">
+            <span id="tiltDegLabel">0.0°</span>
+            <span id="steerNormLabel">0.00</span>
+          </div>
+          <div class="steer-track">
+            <div class="steer-center-mark"></div>
+            <div id="steerRawMarker" class="steer-raw-marker"></div>
+            <div id="steerFill" class="steer-fill"></div>
+          </div>
+        </div>
+
+        <div class="bar-right">
+          <button id="modeToggleBtn" class="chip-btn" type="button">Gyro: ON</button>
+        </div>
+      </header>
+
+      <!-- Driving Controls Grid -->
+      <section class="controls-grid">
+        <!-- Left Pedal Zone: Brake & Handbrake -->
+        <div class="pedal-zone left-zone">
+          <button id="handbrakeBtn" class="handbrake-btn" type="button">
+            <span>HANDBRAKE</span>
+            <small>HOLD</small>
+          </button>
+
+          <div id="brakePedal" class="pedal pedal-brake" role="slider" aria-label="Brake pedal">
+            <div id="brakeFill" class="pedal-fill"></div>
+            <div class="pedal-content">
+              <span class="pedal-title">BRAKE</span>
+              <span id="brakePct" class="pedal-pct">0%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center Console: Gears, Calibration, Sensitivity, Touch Fallback -->
+        <div class="center-console">
+          <div class="gear-strip" role="group" aria-label="Gear selector">
+            <button class="gear-btn active" data-gear="P" type="button">P</button>
+            <button class="gear-btn" data-gear="R" type="button">R</button>
+            <button class="gear-btn" data-gear="N" type="button">N</button>
+            <button class="gear-btn" data-gear="D" type="button">D</button>
+          </div>
+
+          <!-- Touch Steering Fallback Panel (shown when Gyro is OFF/unavailable) -->
+          <div id="touchSteerPanel" class="touch-steer-panel hidden">
+            <div class="touch-steer-header">
+              <span>Touch Steering</span>
+              <span id="touchSteerVal">0.00</span>
+            </div>
+            <div class="touch-steer-controls">
+              <button id="steerLeftBtn" class="steer-nudge-btn" type="button">◀</button>
+              <div id="touchSteerSlider" class="touch-slider-track">
+                <div class="touch-slider-center"></div>
+                <div id="touchSteerThumb" class="touch-slider-thumb"></div>
+              </div>
+              <button id="steerRightBtn" class="steer-nudge-btn" type="button">▶</button>
+            </div>
+          </div>
+
+          <div class="tuning-panel">
+            <button id="calibrateBtn" class="calibrate-btn" type="button">
+              Calibrate Center
+            </button>
+
+            <div class="tuning-row">
+              <label for="sensitivitySlider">
+                Max Tilt: <strong id="sensitivityVal">45°</strong>
+              </label>
+              <input
+                id="sensitivitySlider"
+                type="range"
+                min="20"
+                max="75"
+                step="5"
+                value="45"
+              />
+            </div>
+
+            <div class="tuning-footer">
+              <button id="deadzoneBtn" class="chip-btn" type="button">Deadzone: ±3°</button>
+              <span id="sensorModeText" class="sensor-note">Waiting for sensor...</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Pedal Zone: Accelerator -->
+        <div class="pedal-zone right-zone">
+          <div id="throttlePedal" class="pedal pedal-throttle" role="slider" aria-label="Accelerator pedal">
+            <div id="throttleFill" class="pedal-fill"></div>
+            <div class="pedal-content">
+              <span class="pedal-title">GAS</span>
+              <span id="throttlePct" class="pedal-pct">0%</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/controller/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LocalWheel — 3D Driving Simulator</title>
+    <link rel="stylesheet" href="/game/lobby.css" />
+  </head>
+  <body>
+    <!-- Fullscreen Three.js 3D Viewport -->
+    <div id="gameViewport" class="game-viewport"></div>
+
+    <!-- Top Racing Status Bar -->
+    <header class="hud-topbar">
+      <div class="hud-brand">
+        <div class="brand-mark" aria-hidden="true">LW</div>
+        <div>
+          <span class="brand-name">LocalWheel</span>
+          <span id="roomPill" class="room-pill">ROOM: ------</span>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <div id="connectionBadge" class="status-badge status-waiting" role="status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="connectionBadgeText">Waiting for Controller</span>
+          <span id="hudPingPill" class="ping-sub">-- ms</span>
+        </div>
+
+        <button id="hudCameraBtn" class="hud-btn" type="button" title="Cycle Camera (C)">
+          Cam: Chase
+        </button>
+        <button id="hudResetBtn" class="hud-btn" type="button" title="Reset Car (F)">
+          Reset
+        </button>
+        <button id="hudDebugBtn" class="hud-btn" type="button" title="Toggle Telemetry Debug">
+          Debug
+        </button>
+        <button id="hudQrBtn" class="hud-btn hud-btn-primary" type="button">
+          QR Pair
+        </button>
+      </div>
+    </header>
+
+    <!-- Non-blocking Disconnect / Failsafe Banner -->
+    <div id="failsafeBanner" class="failsafe-banner hidden" role="alert">
+      <div class="failsafe-title">Controller Signal Lost — Failsafe Braking Active</div>
+      <div class="failsafe-sub">
+        Wake your phone or scan the QR code to resume steering control.
+      </div>
+      <button id="failsafeQrBtn" class="hud-btn hud-btn-primary" type="button">Show QR Code</button>
+    </div>
+
+    <!-- Collapsible Pairing / QR Lobby Modal -->
+    <section id="lobbyModal" class="lobby-modal" aria-label="Phone Pairing Lobby">
+      <div class="lobby-shell">
+        <div class="lobby-grid">
+          <article class="card info-card">
+            <div class="card-header">
+              <h2>Pair iPhone Steering Wheel</h2>
+              <button id="closeLobbyBtn" class="btn-secondary" type="button">
+                Drive with Keyboard
+              </button>
+            </div>
+
+            <div class="field-group">
+              <label for="interfaceSelect">Active LAN / Hotspot Interface</label>
+              <div class="select-row">
+                <select id="interfaceSelect" aria-label="Select LAN Network Interface"></select>
+                <button id="refreshNetBtn" class="btn-secondary" type="button">Refresh</button>
+              </div>
+              <p id="networkHint" class="hint-text">Scanning local IPv4 adapters...</p>
+            </div>
+
+            <div class="field-group">
+              <label>Controller URL</label>
+              <div class="url-row">
+                <code id="controllerUrlText" class="url-box">Generating...</code>
+                <button id="copyUrlBtn" class="btn-secondary" type="button">Copy</button>
+              </div>
+            </div>
+
+            <div class="checklist">
+              <h3>Controls &amp; Quick Connect</h3>
+              <ol>
+                <li>Scan the QR code with iPhone Camera on the same Wi-Fi or Windows Hotspot.</li>
+                <li>On first load, tap <strong>Show Details → visit this website</strong>, then tap <strong>Enable Motion Sensors</strong>.</li>
+                <li>
+                  Keyboard fallback: <code>W A S D</code> / Arrows, <code>Space</code> Handbrake,
+                  <code>1–4</code> Gears (P/R/N/D), <code>C</code> Camera, <code>F</code> Reset, <code>H</code> Lights.
+                </li>
+              </ol>
+            </div>
+
+            <footer class="meta-footer">
+              <span id="socketStatusText">Server Socket: Connecting...</span>
+              <span id="certMethodText">TLS: Checking...</span>
+            </footer>
+          </article>
+
+          <article class="card qr-card">
+            <h2>Scan with iPhone Camera</h2>
+            <div id="qrContainer" class="qr-frame" aria-label="Session pairing QR code">
+              <div class="qr-loading">Generating QR...</div>
+            </div>
+
+            <div id="pairedDevicePanel" class="paired-panel hidden">
+              <div class="paired-title">Controller Paired</div>
+              <div id="pairedDeviceMeta" class="paired-meta"></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Toggleable Raw-vs-Smoothed Telemetry Debug Overlay -->
+    <aside id="telemetryDebugPanel" class="card telemetry-debug-card hidden" aria-label="Telemetry Debug">
+      <div class="card-header">
+        <h3>Telemetry &amp; Engine Debug</h3>
+        <div class="telemetry-stats">
+          <span id="dbgRateBadge" class="room-pill">0 Hz</span>
+          <span id="dbgFpsBadge" class="room-pill">60 FPS</span>
+          <span id="dbgDrawBadge" class="room-pill">0 DC</span>
+        </div>
+      </div>
+
+      <div class="debug-mini-grid">
+        <div>Smoothed Steer: <strong id="dbgSmoothSteer">+0.00</strong></div>
+        <div>Raw Steer: <strong id="dbgRawSteer">+0.00</strong> (<span id="dbgRawDeg">0.0°</span>)</div>
+        <div>Throttle: <strong id="dbgThrottleVal">0%</strong></div>
+        <div>Brake: <strong id="dbgBrakeVal">0%</strong></div>
+        <div>Handbrake: <strong id="dbgHandbrakeVal">OFF</strong></div>
+        <div>Surface: <strong id="dbgSurfaceVal">asphalt</strong></div>
+      </div>
+    </aside>
+
+    <!-- Bottom Racing HUD -->
+    <footer class="racing-hud" aria-label="Vehicle HUD">
+      <div class="hud-cluster hud-wheel-cluster">
+        <svg id="hudWheelSvg" class="hud-wheel-svg" viewBox="0 0 140 140" aria-hidden="true">
+          <circle cx="70" cy="70" r="54" fill="none" stroke="rgba(148,163,184,0.3)" stroke-width="10" />
+          <line x1="16" y1="70" x2="124" y2="70" stroke="rgba(226,232,240,0.75)" stroke-width="8" stroke-linecap="round" />
+          <line x1="70" y1="70" x2="70" y2="124" stroke="rgba(226,232,240,0.75)" stroke-width="8" stroke-linecap="round" />
+          <rect x="65" y="10" width="10" height="16" rx="3" fill="#38bdf8" />
+          <circle cx="70" cy="70" r="14" fill="#0f172a" stroke="#38bdf8" stroke-width="3" />
+        </svg>
+        <div class="hud-input-bars">
+          <div class="mini-bar-row">
+            <span>THR</span>
+            <div class="mini-bar-track"><div id="hudThrottleBar" class="mini-bar dbg-green"></div></div>
+          </div>
+          <div class="mini-bar-row">
+            <span>BRK</span>
+            <div class="mini-bar-track"><div id="hudBrakeBar" class="mini-bar dbg-red"></div></div>
+          </div>
+          <div id="hudDriftPill" class="drift-pill hidden">DRIFT</div>
+        </div>
+      </div>
+
+      <div class="hud-cluster hud-speed-cluster">
+        <div class="speed-readout">
+          <span id="hudSpeedVal" class="speed-num">0</span>
+          <span class="speed-unit">KM/H</span>
+        </div>
+
+        <div class="tach-wrap">
+          <div class="tach-bar-bg">
+            <div id="hudRpmFill" class="tach-bar-fill"></div>
+          </div>
+          <div class="tach-labels">
+            <span id="hudRpmVal">850 RPM</span>
+            <span id="hudInputSource">KEYBOARD</span>
+          </div>
+        </div>
+
+        <div class="gear-badge-box">
+          <span class="gear-sub">GEAR</span>
+          <span id="hudGearVal" class="gear-num">P</span>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/game/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+certs/*.pem
+certs/*.key
+certs/*.crt
+certs/cert-meta.json
+.DS_Store
+Thumbs.db
