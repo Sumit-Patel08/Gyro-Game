@@ -4,6 +4,9 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-WebGL%20PBR-000000?style=flat-square&logo=threedotjs&logoColor=white)
 ![Socket.IO](https://img.shields.io/badge/Socket.IO-60Hz%20WSS-010101?style=flat-square&logo=socketdotio&logoColor=white)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?style=flat-square&logo=render&logoColor=0B1220)](https://localwheel-3d-driving.onrender.com)
+
+> **Live Demo:** **[https://localwheel-3d-driving.onrender.com](https://localwheel-3d-driving.onrender.com)** *(hosted on Render free tier — initial wake-up after inactivity may take ~30–50s)*
 
 **LocalWheel** turns any smartphone (iPhone Safari or Android) into an ultra-low-latency wireless steering wheel and sequential paddle-shifter cockpit for a Three.js 3D driving simulator. Designed to run **100% offline over local HTTPS (Wi-Fi or Windows Mobile Hotspot)** with ~5 ms LAN latency—and also **cloud-ready for Render** behind a TLS reverse proxy.
 
@@ -125,6 +128,8 @@ npm start
 ---
 
 ## Cloud Deployment (Render)
+
+**Live Deployment:** [https://localwheel-3d-driving.onrender.com](https://localwheel-3d-driving.onrender.com)
 
 This repository includes [render.yaml](render.yaml) for one-click deployment on Render (persistent Node.js service with WebSocket/WSS support):
 1. Connect your GitHub repository in Render (`New → Blueprint`) using `render.yaml`.
