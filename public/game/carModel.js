@@ -426,15 +426,15 @@ export function createCarModel() {
   });
 
   // Sleek Sweeping BMW OLED L-Shaped Tail Lights
-  [-0.56, 0.56].forEach((xPos) => {
-    const tlBlade = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.34, 4, 8), tailLightMat);
-    tlBlade.rotation.z = Math.PI / 2 + (xPos > 0 ? -0.1 : 0.1);
-    tlBlade.position.set(xPos, 0.81, 2.39);
-    const tlWrap = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.12, 4, 8), tailLightMat);
-    tlWrap.position.set(xPos * 1.28, 0.77, 2.36);
-    const rev = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.14, 4, 6), reverseLightMat);
+  [-0.54, 0.54].forEach((xPos) => {
+    const tlBlade = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.36, 4, 8), tailLightMat);
+    tlBlade.rotation.z = Math.PI / 2 + (xPos > 0 ? -0.08 : 0.08);
+    tlBlade.position.set(xPos, 0.80, 2.43);
+    const tlWrap = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.12, 4, 8), tailLightMat);
+    tlWrap.position.set(xPos * 1.28, 0.77, 2.40);
+    const rev = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.15, 4, 6), reverseLightMat);
     rev.rotation.z = Math.PI / 2;
-    rev.position.set(xPos * 0.65, 0.76, 2.40);
+    rev.position.set(xPos * 0.65, 0.75, 2.435);
     bodyGroup.add(tlBlade, tlWrap, rev);
 
     const tSprite = new THREE.Sprite(
@@ -443,11 +443,11 @@ export function createCarModel() {
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        opacity: 0.48,
+        opacity: 0.52,
       })
     );
-    tSprite.position.set(xPos, 0.79, 2.50);
-    tSprite.scale.set(1.3, 0.68, 1);
+    tSprite.position.set(xPos, 0.79, 2.53);
+    tSprite.scale.set(1.35, 0.7, 1);
     bodyGroup.add(tSprite);
     tailSprites.push(tSprite);
   });
