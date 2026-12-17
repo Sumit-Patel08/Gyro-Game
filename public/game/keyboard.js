@@ -1,7 +1,9 @@
+const FORWARD_GEARS = ['1', '2', '3', '4', '5'];
+
 export class KeyboardController {
   constructor() {
     this.keys = new Set();
-    this.gear = 'D';
+    this.gear = '1';
     this.active = false;
     this.onCameraCycle = null;
     this.onResetCar = null;
@@ -10,6 +12,28 @@ export class KeyboardController {
     window.addEventListener('keydown', (e) => this.handleKeyDown(e));
     window.addEventListener('keyup', (e) => this.handleKeyUp(e));
     window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  upshift() {
+    if (this.gear === 'R') this.gear = 'N';
+    else if (this.gear === 'N') this.gear = '1';
+    else {
+      const idx = FORWARD_GEARS.indexOf(this.gear);
+      if (idx >= 0 && idx < FORWARD_GEARS.length - 1) {
+        this.gear = FORWARD_GEARS[idx + 1];
+      }
+    }
+  }
+
+  downshift() {
+    if (this.gear === '1') this.gear = 'N';
+    else if (this.gear === 'N') this.gear = 'R';
+    else {
+      const idx = FORWARD_GEARS.indexOf(this.gear);
+      if (idx > 0) {
+        this.gear = FORWARD_GEARS[idx - 1];
+      }
+    }
   }
 
   handleKeyDown(e) {
@@ -29,10 +53,15 @@ export class KeyboardController {
 
     this.keys.add(code);
 
-    if (code === 'Digit1') this.gear = 'P';
-    else if (code === 'Digit2') this.gear = 'R';
-    else if (code === 'Digit3') this.gear = 'N';
-    else if (code === 'Digit4') this.gear = 'D';
+    if (code === 'Digit1') this.gear = '1';
+    else if (code === 'Digit2') this.gear = '2';
+    else if (code === 'Digit3') this.gear = '3';
+    else if (code === 'Digit4') this.gear = '4';
+    else if (code === 'Digit5') this.gear = '5';
+    else if (code === 'KeyR' && !e.repeat) this.gear = 'R';
+    else if (code === 'KeyN' && !e.repeat) this.gear = 'N';
+    else if (code === 'KeyE' && !e.repeat) this.upshift();
+    else if (code === 'KeyQ' && !e.repeat) this.downshift();
     else if (code === 'KeyC' && !e.repeat) this.onCameraCycle?.();
     else if (code === 'KeyF' && !e.repeat) this.onResetCar?.();
     else if (code === 'KeyH' && !e.repeat) this.onHeadlightsToggle?.();
@@ -74,23 +103,21 @@ export class KeyboardController {
     if (left) steer -= 1;
     if (right) steer += 1;
 
-    // Smart automatic D/R shifting on keyboard when pressing W/S unless user explicitly picked P/N
     let gear = this.gear;
     let throttle = up ? 1 : 0;
     let brake = down ? 1 : 0;
 
-    if (gear === 'D' && down && currentSpeed <= 0.4) {
-      // Holding S from a stop engages reverse smoothly on keyboard
+    // Convenience: holding S from a stop in forward gear smoothly engages Reverse on keyboard
+    if (FORWARD_GEARS.includes(gear) && down && currentSpeed <= 0.4) {
       gear = 'R';
       throttle = 1;
       brake = 0;
     } else if (gear === 'R' && up && currentSpeed >= -0.4) {
-      gear = 'D';
+      gear = '1';
       throttle = 1;
       brake = 0;
     }
 
-    // Shift acts as secondary brake; Space acts as handbrake
     if (shift) {
       brake = 1;
     }
@@ -104,3 +131,4 @@ export class KeyboardController {
     };
   }
 }
+

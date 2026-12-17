@@ -3,6 +3,7 @@ import { DrivingEngine } from '/game/engine.js';
 import { KeyboardController } from '/game/keyboard.js';
 
 const HEARTBEAT_TIMEOUT_MS = 1000;
+const RPM_ARC_MAX_DASH = 302;
 
 const gameViewport = document.getElementById('gameViewport');
 const lobbyModal = document.getElementById('lobbyModal');
@@ -29,6 +30,11 @@ const pairedDeviceMeta = document.getElementById('pairedDeviceMeta');
 const socketStatusText = document.getElementById('socketStatusText');
 const certMethodText = document.getElementById('certMethodText');
 
+const hudLapVal = document.getElementById('hudLapVal');
+const hudLapTimeVal = document.getElementById('hudLapTimeVal');
+const hudBestLapVal = document.getElementById('hudBestLapVal');
+const hudAltVal = document.getElementById('hudAltVal');
+
 const telemetryDebugPanel = document.getElementById('telemetryDebugPanel');
 const dbgRateBadge = document.getElementById('dbgRateBadge');
 const dbgFpsBadge = document.getElementById('dbgFpsBadge');
@@ -41,15 +47,18 @@ const dbgBrakeVal = document.getElementById('dbgBrakeVal');
 const dbgHandbrakeVal = document.getElementById('dbgHandbrakeVal');
 const dbgSurfaceVal = document.getElementById('dbgSurfaceVal');
 
+const minimapCanvas = document.getElementById('minimapCanvas');
+const minimapCtx = minimapCanvas.getContext('2d');
 const hudWheelSvg = document.getElementById('hudWheelSvg');
 const hudThrottleBar = document.getElementById('hudThrottleBar');
 const hudBrakeBar = document.getElementById('hudBrakeBar');
 const hudDriftPill = document.getElementById('hudDriftPill');
 const hudSpeedVal = document.getElementById('hudSpeedVal');
-const hudRpmFill = document.getElementById('hudRpmFill');
+const hudRpmArc = document.getElementById('hudRpmArc');
 const hudRpmVal = document.getElementById('hudRpmVal');
 const hudInputSource = document.getElementById('hudInputSource');
 const hudGearVal = document.getElementById('hudGearVal');
+const hudShiftAlert = document.getElementById('hudShiftAlert');
 
 const state = {
   roomId: null,
@@ -59,6 +68,7 @@ const state = {
   controllerConnected: false,
   failsafeActive: false,
   lastTelemetryAt: 0,
+  lastHudSyncAt: 0,
   phoneInput: {
     steer: 0,
     rawSteer: 0,
@@ -66,15 +76,25 @@ const state = {
     throttle: 0,
     brake: 0,
     handbrake: 0,
-    gear: 'P',
+    gear: '1',
   },
 };
 
+let desktopSocket = null;
 let packetCountInWindow = 0;
 setInterval(() => {
   dbgRateBadge.textContent = `${packetCountInWindow} Hz`;
   packetCountInWindow = 0;
 }, 1000);
+
+function formatLapTime(ms) {
+  if (ms === null || ms === undefined) return '--:--.-';
+  const totalSec = ms / 1000;
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.floor(totalSec % 60);
+  const tenths = Math.floor((ms % 1000) / 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
 
 function setConnectionBadge(mode, text) {
   connectionBadge.classList.remove('status-waiting', 'status-connected', 'status-error');
@@ -82,7 +102,6 @@ function setConnectionBadge(mode, text) {
   connectionBadgeText.textContent = text;
 }
 
-// Keyboard + 3D Engine Setup
 const keyboard = new KeyboardController();
 
 function resolveActiveInputs(physicsState) {
@@ -107,7 +126,7 @@ function resolveActiveInputs(physicsState) {
       throttle: 0,
       brake: Math.abs(physicsState.speed) > 0.2 ? 0.5 : 0,
       handbrake: 0,
-      gear: physicsState.gear || 'D',
+      gear: physicsState.gear || '1',
     };
   }
 
@@ -116,7 +135,7 @@ function resolveActiveInputs(physicsState) {
     return state.phoneInput;
   }
 
-  hudInputSource.textContent = 'IDLE / KEYBOARD';
+  hudInputSource.textContent = 'KEYBOARD';
   return keyboard.getState(physicsState.speed);
 }
 
@@ -133,16 +152,95 @@ function clearFailsafe() {
   failsafeBanner.classList.add('hidden');
 }
 
+// Compute minimap normalization bounds once from track samples
+let minimapBounds = null;
+function initMinimapBounds(samples) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const s of samples) {
+    if (s.x < minX) minX = s.x;
+    if (s.x > maxX) maxX = s.x;
+    if (s.z < minZ) minZ = s.z;
+    if (s.z > maxZ) maxZ = s.z;
+  }
+  const span = Math.max(maxX - minX, maxZ - minZ) || 1;
+  minimapBounds = { minX, minZ, span };
+}
+
+function drawMinimap(samples, hurdles, carX, carZ, carHeading) {
+  if (!minimapBounds) initMinimapBounds(samples);
+  const { minX, minZ, span } = minimapBounds;
+  const w = minimapCanvas.width;
+  const h = minimapCanvas.height;
+  const pad = 16;
+  const scale = (w - pad * 2) / span;
+  const toX = (x) => pad + (x - minX) * scale;
+  const toY = (z) => pad + (z - minZ) * scale;
+
+  minimapCtx.clearRect(0, 0, w, h);
+
+  // Track loop
+  minimapCtx.beginPath();
+  samples.forEach((s, idx) => {
+    const px = toX(s.x);
+    const py = toY(s.z);
+    if (idx === 0) minimapCtx.moveTo(px, py);
+    else minimapCtx.lineTo(px, py);
+  });
+  minimapCtx.closePath();
+  minimapCtx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+  minimapCtx.lineWidth = 4;
+  minimapCtx.stroke();
+
+  // Barrier hurdles
+  minimapCtx.fillStyle = '#f59e0b';
+  for (const hurdle of hurdles) {
+    if (hurdle.type === 'barrier') {
+      minimapCtx.fillRect(toX(hurdle.x) - 1.5, toY(hurdle.z) - 1.5, 3, 3);
+    }
+  }
+
+  // Player M5 directional arrow
+  const cx = toX(carX);
+  const cy = toY(carZ);
+  minimapCtx.save();
+  minimapCtx.translate(cx, cy);
+  minimapCtx.rotate(-carHeading);
+  minimapCtx.beginPath();
+  minimapCtx.moveTo(0, -6);
+  minimapCtx.lineTo(4.5, 5);
+  minimapCtx.lineTo(0, 2.5);
+  minimapCtx.lineTo(-4.5, 5);
+  minimapCtx.closePath();
+  minimapCtx.fillStyle = '#38bdf8';
+  minimapCtx.fill();
+  minimapCtx.restore();
+}
+
 const engine = new DrivingEngine(gameViewport, {
   getInputs: resolveActiveInputs,
   onTelemetry(physics, inputs, perf) {
-    // Update bottom racing HUD
-    hudSpeedVal.textContent = String(Math.round(physics.speedKmh));
+    const kmh = Math.round(physics.speedKmh);
+    hudSpeedVal.textContent = String(kmh);
     hudRpmVal.textContent = `${Math.round(physics.rpm)} RPM`;
-    hudRpmFill.style.width = `${Math.min(100, Math.max(8, (physics.rpm / 7400) * 100))}%`;
 
-    const displayGear = physics.gear === 'D' ? `D${physics.autoStep}` : physics.gear;
-    hudGearVal.textContent = displayGear;
+    const rpmFrac = Math.min(1, Math.max(0, (physics.rpm - 800) / 6800));
+    hudRpmArc.setAttribute('stroke-dasharray', `${(rpmFrac * RPM_ARC_MAX_DASH).toFixed(1)} 452`);
+
+    hudGearVal.textContent = physics.gear;
+    hudGearVal.style.color =
+      physics.gear === 'R' ? '#f59e0b' : physics.gear === 'N' ? '#94a3b8' : '#38bdf8';
+
+    const shouldShift =
+      physics.rpm > 6700 && ['1', '2', '3', '4'].includes(physics.gear);
+    hudShiftAlert.classList.toggle('hidden', !shouldShift);
+
+    hudLapVal.textContent = String(physics.lap);
+    hudLapTimeVal.textContent = formatLapTime(physics.lapTimeMs);
+    hudBestLapVal.textContent = formatLapTime(physics.bestLapMs);
+    hudAltVal.textContent = `${Math.round(physics.y)}m`;
 
     const wheelDeg = (inputs.steer || 0) * 135;
     hudWheelSvg.style.transform = `rotate(${wheelDeg.toFixed(1)}deg)`;
@@ -155,12 +253,20 @@ const engine = new DrivingEngine(gameViewport, {
 
     hudCameraBtn.textContent = `Cam: ${perf.cameraMode.charAt(0).toUpperCase() + perf.cameraMode.slice(1)}`;
 
-    // Debug panel updates (only DOM write when visible)
+    drawMinimap(engine.trackSampler.samples, physics.hurdles, physics.x, physics.z, physics.heading);
+
+    // Sync speed & RPM shift lights back to iPhone controller at ~15Hz
+    const now = Date.now();
+    if (desktopSocket && state.controllerConnected && now - state.lastHudSyncAt > 66) {
+      state.lastHudSyncAt = now;
+      desktopSocket.volatile.emit('desk:hud', [kmh, Math.round(physics.rpm), physics.gear]);
+    }
+
     if (!telemetryDebugPanel.classList.contains('hidden')) {
       dbgFpsBadge.textContent = `${perf.fps} FPS`;
       dbgDrawBadge.textContent = `${perf.drawCalls} DC`;
-      dbgSmoothSteer.textContent = `${(inputs.steer >= 0 ? '+' : '')}${Number(inputs.steer).toFixed(2)}`;
-      dbgRawSteer.textContent = `${(state.phoneInput.rawSteer >= 0 ? '+' : '')}${Number(state.phoneInput.rawSteer).toFixed(2)}`;
+      dbgSmoothSteer.textContent = `${inputs.steer >= 0 ? '+' : ''}${Number(inputs.steer).toFixed(2)}`;
+      dbgRawSteer.textContent = `${state.phoneInput.rawSteer >= 0 ? '+' : ''}${Number(state.phoneInput.rawSteer).toFixed(2)}`;
       dbgRawDeg.textContent = `${Number(state.phoneInput.rawDeg).toFixed(1)}°`;
       dbgThrottleVal.textContent = `${tPct}%`;
       dbgBrakeVal.textContent = `${bPct}%`;
@@ -176,7 +282,6 @@ keyboard.onHeadlightsToggle = () => engine.toggleHeadlights();
 
 engine.start();
 
-// UI Controls
 closeLobbyBtn.addEventListener('click', () => lobbyModal.classList.add('hidden'));
 hudQrBtn.addEventListener('click', () => lobbyModal.classList.toggle('hidden'));
 failsafeQrBtn.addEventListener('click', () => lobbyModal.classList.remove('hidden'));
@@ -240,6 +345,7 @@ async function refreshQrCode() {
 
 function connectDesktopSocket() {
   const socket = io({ transports: ['websocket', 'polling'] });
+  desktopSocket = socket;
 
   socket.on('connect', () => {
     socketStatusText.textContent = 'Server Socket: Connected (WSS)';
@@ -284,7 +390,6 @@ function connectDesktopSocket() {
     }
   });
 
-  // Compact 60Hz array: [steer, rawSteer, rawDeg, throttle, brake, handbrake, gear, seq]
   socket.on('ctrl:t', (payload) => {
     if (!Array.isArray(payload) || payload.length < 7) return;
     packetCountInWindow += 1;
@@ -301,7 +406,7 @@ function connectDesktopSocket() {
     state.phoneInput.throttle = Number(payload[3]) || 0;
     state.phoneInput.brake = Number(payload[4]) || 0;
     state.phoneInput.handbrake = payload[5] ? 1 : 0;
-    state.phoneInput.gear = String(payload[6] || 'P');
+    state.phoneInput.gear = String(payload[6] || '1');
   });
 }
 
@@ -327,3 +432,4 @@ copyUrlBtn.addEventListener('click', async () => {
 
 loadNetworkInfo();
 connectDesktopSocket();
+

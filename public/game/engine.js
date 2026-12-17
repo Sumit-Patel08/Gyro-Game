@@ -10,7 +10,7 @@ const FIXED_DT = 1 / 60;
 export class DrivingEngine {
   constructor(canvasContainer, options = {}) {
     this.container = canvasContainer;
-    this.getInputs = options.getInputs || (() => ({ steer: 0, throttle: 0, brake: 0, handbrake: 0, gear: 'P' }));
+    this.getInputs = options.getInputs || (() => ({ steer: 0, throttle: 0, brake: 0, handbrake: 0, gear: '1' }));
     this.onTelemetry = options.onTelemetry || null;
 
     this.trackSampler = new TrackSampler();
@@ -21,22 +21,26 @@ export class DrivingEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(canvasContainer.clientWidth || window.innerWidth, canvasContainer.clientHeight || window.innerHeight);
+    this.renderer.setSize(
+      canvasContainer.clientWidth || window.innerWidth,
+      canvasContainer.clientHeight || window.innerHeight
+    );
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
     canvasContainer.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
       58,
-      (canvasContainer.clientWidth || window.innerWidth) / Math.max(1, canvasContainer.clientHeight || window.innerHeight),
+      (canvasContainer.clientWidth || window.innerWidth) /
+        Math.max(1, canvasContainer.clientHeight || window.innerHeight),
       0.2,
-      650
+      1250
     );
 
-    this.world = createWorld(this.scene, this.trackSampler);
+    this.world = createWorld(this.scene, this.trackSampler, this.physics.hurdles);
     this.car = createCarModel();
     this.car.setHeadlights(true);
     this.scene.add(this.car.root);
@@ -95,7 +99,7 @@ export class DrivingEngine {
       }
 
       this.car.update(this.physics, latestInputs);
-      this.world.updateLightingTarget(this.physics.x, this.physics.z);
+      this.world.update(this.physics, rawDt);
       this.cameraRig.update(this.physics, rawDt);
 
       this.renderer.render(this.scene, this.camera);
@@ -130,3 +134,4 @@ export class DrivingEngine {
     }
   }
 }
+

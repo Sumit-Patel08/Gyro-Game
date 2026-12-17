@@ -108,17 +108,19 @@ Open `https://localhost:3000` on your laptop browser and accept the local certif
 - **Right Pedal (`GAS`):** Multi-touch analog accelerator (slide vertically for modulation)
 - **Left Pedal (`BRAKE`):** Multi-touch analog brake
 - **`HANDBRAKE`:** Hold while cornering to initiate controlled drift
-- **`P / R / N / D`:** Gear selector
+- **`+ UP` / `- DOWN` Paddles:** Sequential 5-speed upshift & downshift (`1–5`) with LED shift lights
+- **`R` / `N` / `1ST`:** Quick Reverse, Neutral, and 1st-gear buttons
 - **`Calibrate Center`:** Zeroes steering to your current hand posture
-- **`Max Tilt` Slider / `Deadzone`:** Adjusts steering sensitivity (`20°–75°`) and deadzone (`0° / ±1° / ±3° / ±5°`)
+- **`Max Tilt` Slider / `DZ`:** Adjusts steering sensitivity (`20°–75°`) and deadzone (`0° / ±1° / ±3° / ±5°`)
 - **`Gyro: ON / Touch Steer`:** Seamless touch-steering slider fallback for devices without gyroscopes
 
 ### Desktop Keyboard Fallback
 - **`W / S` or `↑ / ↓`:** Throttle / Brake (holding `S` from standstill auto-shifts to Reverse)
 - **`A / D` or `← / →`:** Steer Left / Right
+- **`E / Q`:** Upshift / Downshift sequentially (`R ↔ N ↔ 1 ↔ 2 ↔ 3 ↔ 4 ↔ 5`)
+- **`1–5`, `R`, `N`:** Direct gear selection
 - **`Space`:** Handbrake (Drift)
 - **`Shift`:** Brake
-- **`1 / 2 / 3 / 4`:** Shift `P / R / N / D`
 - **`C`:** Cycle Camera (`Chase` → `Hood` → `Orbit`)
 - **`F`:** Reset car to start/finish line
 - **`H`:** Toggle headlights

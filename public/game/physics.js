@@ -1,4 +1,4 @@
-import { TRACK_WALL_HALF_WIDTH, TrackSampler } from './track.js';
+import { TRACK_WALL_HALF_WIDTH, TrackSampler, buildTrackHurdles } from './track.js';
 
 function clamp(v, min, max) {
   return Math.min(max, Math.max(min, v));
@@ -8,14 +8,25 @@ function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
+// BMW M5 Competition inspired 5-speed sequential ratios (speed in m/s)
+export const GEAR_SPECS = {
+  '1': { minSpeed: 0, maxSpeed: 21.5, peakAccel: 27.5 },   // ~77 km/h
+  '2': { minSpeed: 8, maxSpeed: 35.0, peakAccel: 22.0 },   // ~126 km/h
+  '3': { minSpeed: 18, maxSpeed: 52.0, peakAccel: 17.8 },  // ~187 km/h
+  '4': { minSpeed: 30, maxSpeed: 69.5, peakAccel: 14.5 },  // ~250 km/h
+  '5': { minSpeed: 44, maxSpeed: 86.5, peakAccel: 11.8 },  // ~311 km/h
+};
+
+export const VALID_GEARS = ['R', 'N', '1', '2', '3', '4', '5'];
+
 export class VehiclePhysics {
   constructor(trackSampler = new TrackSampler()) {
     this.track = trackSampler;
+    this.hurdles = buildTrackHurdles(this.track.samples);
     this.reset();
   }
 
   reset() {
-    // Spawn on the start/finish straight facing -Z
     this.x = 0;
     this.y = 0;
     this.z = 0;
@@ -25,38 +36,77 @@ export class VehiclePhysics {
     this.vz = 0;
     this.yawRate = 0;
 
-    this.speed = 0; // signed forward speed (m/s)
+    this.speed = 0;
     this.speedKmh = 0;
     this.lateralSpeed = 0;
     this.wheelRotation = 0;
     this.visualSteerAngle = 0;
 
-    // Suspension dynamics
+    // Suspension & slope pitch/roll
+    this.roadPitch = 0;
     this.pitch = 0;
     this.roll = 0;
     this.prevForwardSpeed = 0;
 
     // Powertrain
-    this.gear = 'P';
-    this.rpm = 850;
-    this.autoStep = 1;
+    this.gear = '1';
+    this.prevGear = '1';
+    this.rpm = 900;
+    this.shiftFlashTimer = 0;
     this.drifting = false;
     this.surface = 'asphalt';
     this.hitWall = false;
+    this.impactStrength = 0;
+
+    // Lap & checkpoint state
+    this.trackProgress = 0;
+    this.highestSector = 0;
+    this.lap = 1;
+    this.lapTimeMs = 0;
+    this.lastLapMs = null;
+    this.bestLapMs = null;
+    this.conesKnocked = 0;
+
+    // Restore knockable cones
+    for (const h of this.hurdles) {
+      if (h.type === 'cone') {
+        h.x = h.homeX;
+        h.y = h.homeY;
+        h.z = h.homeZ;
+        h.knocked = false;
+        h.vx = 0;
+        h.vy = 0;
+        h.vz = 0;
+        h.rx = 0;
+        h.rz = 0;
+      }
+    }
   }
 
   /**
-   * Advances vehicle physics by a fixed timestep dt (seconds).
+   * Advances vehicle physics, 5-speed powertrain, 3D elevation, and hurdle collisions by dt.
    */
   step(input, dt) {
     const steerInput = clamp(Number(input.steer) || 0, -1, 1);
     const throttle = clamp(Number(input.throttle) || 0, 0, 1);
     const brake = clamp(Number(input.brake) || 0, 0, 1);
     const handbrake = Boolean(input.handbrake);
-    const gear = input.gear || 'D';
-    this.gear = gear;
 
-    // Car local basis in XZ plane (Three.js rotation.y = heading)
+    const requestedGear = String(input.gear || '1');
+    const gear = VALID_GEARS.includes(requestedGear) ? requestedGear : '1';
+
+    if (gear !== this.prevGear) {
+      if (this.speedKmh > 18 && gear !== 'N') {
+        this.shiftFlashTimer = 0.16;
+      }
+      this.prevGear = gear;
+    }
+    this.gear = gear;
+    if (this.shiftFlashTimer > 0) {
+      this.shiftFlashTimer = Math.max(0, this.shiftFlashTimer - dt);
+    }
+
+    // Car local basis in XZ plane
     const fwdX = -Math.sin(this.heading);
     const fwdZ = -Math.cos(this.heading);
     const rightX = Math.cos(this.heading);
@@ -65,107 +115,108 @@ export class VehiclePhysics {
     let vForward = this.vx * fwdX + this.vz * fwdZ;
     let vLateral = this.vx * rightX + this.vz * rightZ;
 
-    // Track surface query
+    // 3D Track surface + slope query
     const trackInfo = this.track.queryPosition(this.x, this.z);
     this.surface = trackInfo.onAsphalt ? 'asphalt' : trackInfo.onKerb ? 'kerb' : 'grass';
 
-    // Longitudinal acceleration force
-    let longAccel = 0;
-    const maxForwardSpeed = 52; // ~187 km/h
-    const maxReverseSpeed = 18; // ~65 km/h
+    // Align road slope along car forward direction
+    const forwardAlignment = fwdX * trackInfo.tangentX + fwdZ * trackInfo.tangentZ;
+    const alignedSlope = trackInfo.slope * forwardAlignment;
+    this.roadPitch = lerp(this.roadPitch, Math.atan(alignedSlope), clamp(10 * dt, 0, 1));
 
-    if (gear === 'P') {
-      // Park lock holds car firmly stationary
-      const parkDecel = 70 * dt;
-      if (Math.abs(vForward) <= parkDecel) vForward = 0;
-      else vForward -= Math.sign(vForward) * parkDecel;
-    } else if (gear === 'D') {
-      if (throttle > 0) {
-        const speedRatio = clamp(Math.max(0, vForward) / maxForwardSpeed, 0, 1);
-        const engineTorque = 19.5 * (1 - 0.68 * speedRatio * speedRatio);
-        longAccel += throttle * engineTorque;
-      }
-      if (brake > 0) {
-        if (vForward > 0.25) {
-          longAccel -= brake * 30;
-        } else {
-          // Hold stationary at zero if braking while stopped in D
-          const hold = 24 * dt;
-          if (Math.abs(vForward) <= hold) vForward = 0;
-        }
-      }
-    } else if (gear === 'R') {
+    // Longitudinal forces
+    let longAccel = -9.81 * alignedSlope * 0.65;
+    const maxReverseSpeed = 19; // ~68 km/h
+
+    if (gear === 'R') {
       if (throttle > 0) {
         const revRatio = clamp(Math.max(0, -vForward) / maxReverseSpeed, 0, 1);
-        const revTorque = 13.5 * (1 - 0.72 * revRatio);
-        longAccel -= throttle * revTorque;
+        longAccel -= throttle * 15.5 * (1 - 0.72 * revRatio);
       }
       if (brake > 0) {
-        if (vForward < -0.25) {
-          longAccel += brake * 28;
-        } else {
-          const hold = 24 * dt;
-          if (Math.abs(vForward) <= hold) vForward = 0;
-        }
+        if (vForward < -0.3) longAccel += brake * 36;
+        else vForward = lerp(vForward, 0, clamp(16 * dt, 0, 1));
       }
     } else if (gear === 'N') {
       if (brake > 0 && Math.abs(vForward) > 0.05) {
-        longAccel -= Math.sign(vForward) * brake * 26;
+        longAccel -= Math.sign(vForward) * brake * 36;
+      }
+    } else {
+      // Sequential Forward Gears 1..5
+      const spec = GEAR_SPECS[gear];
+      if (throttle > 0) {
+        if (vForward >= spec.maxSpeed) {
+          // Soft rev limiter bounce
+          longAccel -= (vForward - spec.maxSpeed) * 14;
+        } else {
+          // Torque efficiency: drops if lugging in too high a gear at low speed
+          const lugFactor =
+            vForward < spec.minSpeed
+              ? clamp(0.32 + 0.68 * (Math.max(0, vForward) / Math.max(1, spec.minSpeed)), 0.32, 1)
+              : 1.0;
+          const gearRatioFrac = clamp(Math.max(0, vForward) / spec.maxSpeed, 0, 1);
+          const powerCurve = 1 - 0.25 * gearRatioFrac * gearRatioFrac;
+          longAccel += throttle * spec.peakAccel * lugFactor * powerCurve;
+        }
+      }
+      if (brake > 0) {
+        if (vForward > 0.3) {
+          longAccel -= brake * 40; // M Carbon-Ceramic brakes!
+        } else {
+          vForward = lerp(vForward, 0, clamp(16 * dt, 0, 1));
+        }
       }
     }
 
-    // Handbrake braking force
-    if (handbrake && Math.abs(vForward) > 0.05) {
-      longAccel -= Math.sign(vForward) * 16;
+    if (handbrake && Math.abs(vForward) > 0.08) {
+      longAccel -= Math.sign(vForward) * 20;
     }
 
-    // Rolling resistance + grass drag + aerodynamic drag
-    const surfaceDrag = this.surface === 'grass' ? 2.4 : this.surface === 'kerb' ? 0.55 : 0.35;
-    const aeroDrag = 0.0042 * vForward * Math.abs(vForward);
+    // Rolling resistance & aerodynamic drag (tuned so 5th gear reaches ~305-310 km/h)
+    const surfaceDrag = this.surface === 'grass' ? 1.85 : this.surface === 'kerb' ? 0.35 : 0.14;
+    const aeroDrag = 0.00125 * vForward * Math.abs(vForward);
     longAccel -= vForward * surfaceDrag + aeroDrag;
 
     vForward += longAccel * dt;
 
-    // Clean zero-snap when stopped without throttle
-    if (throttle === 0 && Math.abs(vForward) < 0.12 && (brake > 0 || handbrake || gear === 'P')) {
+    if (throttle === 0 && Math.abs(vForward) < 0.14 && (brake > 0 || handbrake)) {
       vForward = 0;
     }
 
-    // Speed-sensitive steering geometry
+    // Speed-sensitive steering (stable at 300 km/h, agile in mountain hairpins)
     const absSpeed = Math.abs(vForward);
-    const maxWheelSteer = 0.52;
-    const speedAttenuation = 1 / (1 + absSpeed * 0.032);
-    const targetVisualSteer = steerInput * maxWheelSteer * clamp(0.45 + speedAttenuation * 0.55, 0.38, 1);
-    this.visualSteerAngle = lerp(this.visualSteerAngle, targetVisualSteer, clamp(14 * dt, 0, 1));
+    const maxWheelSteer = 0.54;
+    const speedAttenuation = 1 / (1 + absSpeed * 0.028);
+    const targetVisualSteer =
+      steerInput * maxWheelSteer * clamp(0.42 + speedAttenuation * 0.58, 0.32, 1);
+    this.visualSteerAngle = lerp(this.visualSteerAngle, targetVisualSteer, clamp(15 * dt, 0, 1));
 
-    // Steering yaw rate (zero when parked/stationary)
-    const wheelBase = 2.65;
-    const steerSensitivity = (absSpeed / wheelBase) * clamp(1.15 - absSpeed * 0.011, 0.42, 1.15);
+    const wheelBase = 2.98; // BMW M5 F90 wheelbase
+    const steerSensitivity = (absSpeed / wheelBase) * clamp(1.2 - absSpeed * 0.0095, 0.36, 1.2);
     const directionSign = vForward >= -0.05 ? 1 : -1;
-    const driftBoost = handbrake && absSpeed > 5 ? 1.32 : 1.0;
+    const driftBoost = handbrake && absSpeed > 6 ? 1.35 : 1.0;
 
     let targetYawRate = 0;
-    if (absSpeed > 0.2 && gear !== 'P') {
-      // Positive steerInput = turn RIGHT -> decrease Three.js heading
-      targetYawRate = -steerInput * maxWheelSteer * speedAttenuation * steerSensitivity * directionSign * driftBoost;
-      targetYawRate = clamp(targetYawRate, -2.8, 2.8);
+    if (absSpeed > 0.25) {
+      targetYawRate =
+        -steerInput * maxWheelSteer * speedAttenuation * steerSensitivity * directionSign * driftBoost;
+      targetYawRate = clamp(targetYawRate, -2.75, 2.75);
     }
 
-    this.yawRate = lerp(this.yawRate, targetYawRate, clamp((handbrake ? 7 : 12) * dt, 0, 1));
+    this.yawRate = lerp(this.yawRate, targetYawRate, clamp((handbrake ? 7.5 : 13) * dt, 0, 1));
     this.heading += this.yawRate * dt;
 
-    // Lateral tire grip (reduced during handbrake for drifting)
-    const lateralGrip = handbrake ? 2.4 : this.surface === 'grass' ? 6.5 : 11.2;
+    // Lateral grip & high-speed drift slip
+    const lateralGrip = handbrake ? 2.3 : this.surface === 'grass' ? 6.2 : 12.0;
     vLateral -= vLateral * clamp(lateralGrip * dt, 0, 1);
 
-    // Induce slight outward tail slip during aggressive handbrake turns
-    if (handbrake && absSpeed > 6 && Math.abs(steerInput) > 0.15) {
-      vLateral += -steerInput * Math.min(absSpeed, 25) * 0.38 * dt;
+    if (handbrake && absSpeed > 6 && Math.abs(steerInput) > 0.12) {
+      vLateral += -steerInput * Math.min(absSpeed, 32) * 0.42 * dt;
     }
 
-    this.drifting = Math.abs(vLateral) > 2.2 || (handbrake && absSpeed > 5);
+    this.drifting = Math.abs(vLateral) > 2.4 || (handbrake && absSpeed > 6);
 
-    // Reconstruct world velocity from updated heading + local components
+    // Reconstruct XZ velocity
     const newFwdX = -Math.sin(this.heading);
     const newFwdZ = -Math.cos(this.heading);
     const newRightX = Math.cos(this.heading);
@@ -177,8 +228,10 @@ export class VehiclePhysics {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
 
-    // Outer track guardrail boundary collision (soft elastic push-back + friction)
+    // Outer mountain guardrail collision
     this.hitWall = false;
+    this.impactStrength = Math.max(0, this.impactStrength - dt * 3.5);
+
     const postTrack = this.track.queryPosition(this.x, this.z);
     if (postTrack.distanceFromCenter > TRACK_WALL_HALF_WIDTH) {
       this.hitWall = true;
@@ -187,63 +240,145 @@ export class VehiclePhysics {
       this.x = postTrack.closestX + nx * TRACK_WALL_HALF_WIDTH;
       this.z = postTrack.closestZ + nz * TRACK_WALL_HALF_WIDTH;
 
-      // Remove outward normal velocity component and scrub speed slightly
       const vn = this.vx * nx + this.vz * nz;
       if (vn > 0) {
+        this.impactStrength = clamp(vn / 25, 0.15, 1);
         this.vx -= 1.25 * vn * nx;
         this.vz -= 1.25 * vn * nz;
       }
-      this.vx *= 0.88;
-      this.vz *= 0.88;
-      vForward *= 0.88;
+      this.vx *= 0.85;
+      this.vz *= 0.85;
+      vForward *= 0.85;
     }
 
-    // Wheel spin & suspension pitch/roll
-    this.speed = vForward;
-    this.speedKmh = Math.abs(vForward) * 3.6;
+    // Track Hurdle & Knockable Cone Collisions
+    this.resolveHurdleCollisions(dt);
+
+    // Update elevation & suspension pitch/roll
+    const finalTrack = this.track.queryPosition(this.x, this.z);
+    const rumbleAmp = this.surface === 'kerb' ? 0.02 : this.surface === 'grass' ? 0.03 : 0;
+    const rumble = rumbleAmp > 0 && absSpeed > 1 ? Math.sin(this.wheelRotation * 3.5) * rumbleAmp : 0;
+    this.y = finalTrack.closestY + rumble;
+
+    this.speed = this.vx * newFwdX + this.vz * newFwdZ;
+    this.speedKmh = Math.abs(this.speed) * 3.6;
     this.lateralSpeed = vLateral;
-    this.wheelRotation += (vForward / 0.34) * dt;
+    this.wheelRotation += (this.speed / 0.35) * dt;
 
-    const actualLongAccel = (vForward - this.prevForwardSpeed) / dt;
-    this.prevForwardSpeed = vForward;
+    const actualLongAccel = (this.speed - this.prevForwardSpeed) / dt;
+    this.prevForwardSpeed = this.speed;
 
-    const targetPitch = clamp(actualLongAccel * 0.0022, -0.055, 0.055);
-    const targetRoll = clamp(-vForward * this.yawRate * 0.0038, -0.08, 0.08);
+    const targetPitch = clamp(actualLongAccel * 0.0018, -0.055, 0.055);
+    const targetRoll = clamp(-this.speed * this.yawRate * 0.0032, -0.085, 0.085);
     this.pitch = lerp(this.pitch, targetPitch, clamp(10 * dt, 0, 1));
     this.roll = lerp(this.roll, targetRoll, clamp(10 * dt, 0, 1));
 
-    // Subtle kerb/grass chassis vibration height
-    const rumbleAmp = this.surface === 'kerb' ? 0.018 : this.surface === 'grass' ? 0.025 : 0;
-    this.y = rumbleAmp > 0 && absSpeed > 1 ? Math.sin(this.wheelRotation * 3.5) * rumbleAmp : 0;
+    // Powertrain RPM & Lap Timer
+    this.updatePowertrainRpm(throttle, gear, Math.abs(this.speed), dt);
+    this.updateLapProgress(finalTrack.progress, dt);
+  }
 
-    // Simulated RPM & 6-speed auto gear step
-    this.updatePowertrainRpm(throttle, gear, absSpeed, dt);
+  resolveHurdleCollisions(dt) {
+    const carRadius = 1.45;
+    for (const h of this.hurdles) {
+      if (h.type === 'cone') {
+        if (h.knocked) {
+          // Simulate flying cone gravity + ground settle
+          if (h.y > h.homeY || h.vy > 0) {
+            h.vy -= 22 * dt;
+            h.x += h.vx * dt;
+            h.y += h.vy * dt;
+            h.z += h.vz * dt;
+            h.rx += 9 * dt;
+            h.rz += 6 * dt;
+            if (h.y <= h.homeY) {
+              h.y = h.homeY;
+              h.vy = 0;
+              h.vx *= 0.4;
+              h.vz *= 0.4;
+            }
+          }
+          continue;
+        }
+
+        const dx = h.x - this.x;
+        const dz = h.z - this.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < carRadius + h.radius) {
+          h.knocked = true;
+          this.conesKnocked += 1;
+          const speedMag = Math.hypot(this.vx, this.vz);
+          const nx = dx / (dist || 1);
+          const nz = dz / (dist || 1);
+          h.vx = this.vx * 1.25 + nx * (4 + speedMag * 0.35);
+          h.vz = this.vz * 1.25 + nz * (4 + speedMag * 0.35);
+          h.vy = 5.5 + clamp(speedMag * 0.22, 0, 11);
+          this.vx *= 0.975;
+          this.vz *= 0.975;
+          this.impactStrength = Math.max(this.impactStrength, 0.18);
+        }
+      } else if (h.type === 'barrier') {
+        const dx = this.x - h.x;
+        const dz = this.z - h.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = carRadius + h.radius;
+        if (dist < minDist) {
+          const nx = dx / (dist || 1);
+          const nz = dz / (dist || 1);
+          this.x = h.x + nx * minDist;
+          this.z = h.z + nz * minDist;
+
+          const vn = this.vx * nx + this.vz * nz;
+          if (vn < 0) {
+            this.impactStrength = clamp(-vn / 20, 0.3, 1.0);
+            this.vx -= 1.35 * vn * nx;
+            this.vz -= 1.35 * vn * nz;
+          }
+          this.vx *= 0.65;
+          this.vz *= 0.65;
+          this.hitWall = true;
+        }
+      }
+    }
   }
 
   updatePowertrainRpm(throttle, gear, absSpeed, dt) {
-    let targetRpm = 850;
-    if (gear === 'P' || gear === 'N') {
-      targetRpm = 850 + throttle * 4600;
-      this.autoStep = 1;
+    let targetRpm = 880;
+    if (gear === 'N') {
+      targetRpm = 880 + throttle * 5600;
     } else if (gear === 'R') {
-      targetRpm = 950 + clamp(absSpeed / 18, 0, 1) * 5400;
-      this.autoStep = 1;
+      targetRpm = 1000 + clamp(absSpeed / 19, 0, 1) * 5800 + throttle * 350;
     } else {
-      const kmh = absSpeed * 3.6;
-      const thresholds = [0, 32, 62, 95, 130, 162, 210];
-      let step = 1;
-      while (step < 6 && kmh > thresholds[step]) {
-        step += 1;
-      }
-      this.autoStep = step;
-      const low = thresholds[step - 1] * 0.72;
-      const high = thresholds[step];
-      const gearFrac = clamp((kmh - low) / Math.max(10, high - low), 0, 1);
-      targetRpm = 1400 + gearFrac * 5400 + throttle * 450;
-      if (kmh < 2 && throttle < 0.05) {
-        targetRpm = 850;
+      const spec = GEAR_SPECS[gear] || GEAR_SPECS['1'];
+      const frac = clamp(absSpeed / spec.maxSpeed, 0, 1);
+      targetRpm = 1250 + frac * 6050 + throttle * 300;
+      if (absSpeed < 1.2 && throttle < 0.05) {
+        targetRpm = 880;
       }
     }
-    this.rpm = lerp(this.rpm, clamp(targetRpm, 820, 7400), clamp(10 * dt, 0, 1));
+    this.rpm = lerp(this.rpm, clamp(targetRpm, 850, 7600), clamp(12 * dt, 0, 1));
+  }
+
+  updateLapProgress(progress, dt) {
+    this.trackProgress = progress;
+    if (this.speed > 1 || this.lapTimeMs > 0) {
+      this.lapTimeMs += dt * 1000;
+    }
+
+    // Track 4 sequential quarters to validate full lap completion
+    const sector = Math.min(3, Math.floor(progress * 4));
+    if (sector === this.highestSector + 1) {
+      this.highestSector = sector;
+    } else if (this.highestSector === 3 && sector === 0 && progress < 0.12) {
+      // Completed full mountain lap!
+      this.lastLapMs = this.lapTimeMs;
+      if (this.bestLapMs === null || this.lapTimeMs < this.bestLapMs) {
+        this.bestLapMs = this.lapTimeMs;
+      }
+      this.lap += 1;
+      this.lapTimeMs = 0;
+      this.highestSector = 0;
+    }
   }
 }
+

@@ -3,20 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>LocalWheel — 3D Driving Simulator</title>
+    <title>LocalWheel — BMW M5 Mountain Circuit</title>
     <link rel="stylesheet" href="/game/lobby.css" />
   </head>
   <body>
-    <!-- Fullscreen Three.js 3D Viewport -->
     <div id="gameViewport" class="game-viewport"></div>
 
     <!-- Top Racing Status Bar -->
     <header class="hud-topbar">
-      <div class="hud-brand">
-        <div class="brand-mark" aria-hidden="true">LW</div>
-        <div>
-          <span class="brand-name">LocalWheel</span>
-          <span id="roomPill" class="room-pill">ROOM: ------</span>
+      <div class="hud-left-stack">
+        <div class="hud-brand">
+          <div class="brand-mark" aria-hidden="true">M5</div>
+          <div>
+            <span class="brand-name">LocalWheel</span>
+            <span id="roomPill" class="room-pill">ROOM: ------</span>
+          </div>
+        </div>
+
+        <div class="lap-card" aria-label="Lap timing">
+          <div class="lap-cell">
+            <span class="lap-label">LAP</span>
+            <strong id="hudLapVal">1</strong>
+          </div>
+          <div class="lap-cell">
+            <span class="lap-label">TIME</span>
+            <strong id="hudLapTimeVal">00:00.0</strong>
+          </div>
+          <div class="lap-cell">
+            <span class="lap-label">BEST</span>
+            <strong id="hudBestLapVal">--:--.-</strong>
+          </div>
+          <div class="lap-cell">
+            <span class="lap-label">ALT</span>
+            <strong id="hudAltVal">0m</strong>
+          </div>
         </div>
       </div>
 
@@ -44,9 +64,9 @@
 
     <!-- Non-blocking Disconnect / Failsafe Banner -->
     <div id="failsafeBanner" class="failsafe-banner hidden" role="alert">
-      <div class="failsafe-title">Controller Signal Lost — Failsafe Braking Active</div>
-      <div class="failsafe-sub">
-        Wake your phone or scan the QR code to resume steering control.
+      <div>
+        <div class="failsafe-title">Controller Signal Lost — Failsafe Braking Active</div>
+        <div class="failsafe-sub">Wake your iPhone or scan the QR code to resume steering control.</div>
       </div>
       <button id="failsafeQrBtn" class="hud-btn hud-btn-primary" type="button">Show QR Code</button>
     </div>
@@ -56,8 +76,9 @@
       <div class="lobby-shell">
         <div class="lobby-grid">
           <article class="card info-card">
+            <div class="m-stripe"></div>
             <div class="card-header">
-              <h2>Pair iPhone Steering Wheel</h2>
+              <h2>BMW M5 Competition — Alpine Pass</h2>
               <button id="closeLobbyBtn" class="btn-secondary" type="button">
                 Drive with Keyboard
               </button>
@@ -83,11 +104,12 @@
             <div class="checklist">
               <h3>Controls &amp; Quick Connect</h3>
               <ol>
-                <li>Scan the QR code with iPhone Camera on the same Wi-Fi or Windows Hotspot.</li>
-                <li>On first load, tap <strong>Show Details → visit this website</strong>, then tap <strong>Enable Motion Sensors</strong>.</li>
+                <li>Scan the QR code with iPhone Camera and open in <strong>Safari</strong> (same Wi-Fi or Hotspot).</li>
+                <li>Tap <strong>Show Details → visit this website</strong>, then tap <strong>Enable Motion Sensors</strong>.</li>
                 <li>
-                  Keyboard fallback: <code>W A S D</code> / Arrows, <code>Space</code> Handbrake,
-                  <code>1–4</code> Gears (P/R/N/D), <code>C</code> Camera, <code>F</code> Reset, <code>H</code> Lights.
+                  Keyboard: <code>W A S D</code> / Arrows, <code>E / Q</code> Upshift / Downshift,
+                  <code>1–5</code> Gears, <code>R / N</code> Rev / Neutral, <code>Space</code> Drift,
+                  <code>C</code> Cam, <code>F</code> Reset.
                 </li>
               </ol>
             </div>
@@ -134,48 +156,89 @@
       </div>
     </aside>
 
-    <!-- Bottom Racing HUD -->
+    <!-- Bottom NFS / Asphalt Style Racing HUD -->
     <footer class="racing-hud" aria-label="Vehicle HUD">
-      <div class="hud-cluster hud-wheel-cluster">
-        <svg id="hudWheelSvg" class="hud-wheel-svg" viewBox="0 0 140 140" aria-hidden="true">
-          <circle cx="70" cy="70" r="54" fill="none" stroke="rgba(148,163,184,0.3)" stroke-width="10" />
-          <line x1="16" y1="70" x2="124" y2="70" stroke="rgba(226,232,240,0.75)" stroke-width="8" stroke-linecap="round" />
-          <line x1="70" y1="70" x2="70" y2="124" stroke="rgba(226,232,240,0.75)" stroke-width="8" stroke-linecap="round" />
-          <rect x="65" y="10" width="10" height="16" rx="3" fill="#38bdf8" />
-          <circle cx="70" cy="70" r="14" fill="#0f172a" stroke="#38bdf8" stroke-width="3" />
-        </svg>
-        <div class="hud-input-bars">
-          <div class="mini-bar-row">
-            <span>THR</span>
-            <div class="mini-bar-track"><div id="hudThrottleBar" class="mini-bar dbg-green"></div></div>
+      <!-- Bottom Left: Live Mountain Circuit Minimap + Wheel & Pedals -->
+      <div class="hud-left-bottom">
+        <div class="minimap-card">
+          <canvas id="minimapCanvas" width="150" height="150"></canvas>
+          <span class="minimap-tag">ALPINE PASS</span>
+        </div>
+
+        <div class="hud-cluster hud-wheel-cluster">
+          <svg id="hudWheelSvg" class="hud-wheel-svg" viewBox="0 0 140 140" aria-hidden="true">
+            <circle cx="70" cy="70" r="54" fill="none" stroke="rgba(148,163,184,0.28)" stroke-width="10" />
+            <line x1="16" y1="70" x2="124" y2="70" stroke="rgba(226,232,240,0.8)" stroke-width="8" stroke-linecap="round" />
+            <line x1="70" y1="70" x2="70" y2="124" stroke="rgba(226,232,240,0.8)" stroke-width="8" stroke-linecap="round" />
+            <rect x="65" y="10" width="10" height="16" rx="3" fill="#38bdf8" />
+            <circle cx="70" cy="70" r="14" fill="#0f172a" stroke="#38bdf8" stroke-width="3" />
+          </svg>
+          <div class="hud-input-bars">
+            <div class="mini-bar-row">
+              <span>THR</span>
+              <div class="mini-bar-track"><div id="hudThrottleBar" class="mini-bar dbg-green"></div></div>
+            </div>
+            <div class="mini-bar-row">
+              <span>BRK</span>
+              <div class="mini-bar-track"><div id="hudBrakeBar" class="mini-bar dbg-red"></div></div>
+            </div>
+            <div id="hudDriftPill" class="drift-pill hidden">DRIFT</div>
           </div>
-          <div class="mini-bar-row">
-            <span>BRK</span>
-            <div class="mini-bar-track"><div id="hudBrakeBar" class="mini-bar dbg-red"></div></div>
-          </div>
-          <div id="hudDriftPill" class="drift-pill hidden">DRIFT</div>
         </div>
       </div>
 
-      <div class="hud-cluster hud-speed-cluster">
-        <div class="speed-readout">
-          <span id="hudSpeedVal" class="speed-num">0</span>
-          <span class="speed-unit">KM/H</span>
+      <!-- Bottom Right: Circular SVG Tachometer + Speedometer + 1-5 Gear -->
+      <div class="hud-cluster hud-tach-cluster">
+        <div class="tach-dial-wrap">
+          <svg class="tach-svg" viewBox="0 0 180 180" aria-hidden="true">
+            <defs>
+              <linearGradient id="rpmGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="55%" stop-color="#10b981" />
+                <stop offset="80%" stop-color="#f59e0b" />
+                <stop offset="100%" stop-color="#ef4444" />
+              </linearGradient>
+            </defs>
+            <!-- Background arc (240 deg sweep) -->
+            <circle
+              cx="90"
+              cy="90"
+              r="72"
+              fill="none"
+              stroke="rgba(148,163,184,0.16)"
+              stroke-width="14"
+              stroke-dasharray="302 452"
+              stroke-linecap="round"
+              transform="rotate(150 90 90)"
+            />
+            <!-- Active RPM arc -->
+            <circle
+              id="hudRpmArc"
+              cx="90"
+              cy="90"
+              r="72"
+              fill="none"
+              stroke="url(#rpmGrad)"
+              stroke-width="14"
+              stroke-dasharray="0 452"
+              stroke-linecap="round"
+              transform="rotate(150 90 90)"
+            />
+          </svg>
+          <div class="tach-center-text">
+            <span id="hudSpeedVal" class="speed-num">0</span>
+            <span class="speed-unit">KM/H</span>
+            <span id="hudRpmVal" class="rpm-sub">880 RPM</span>
+          </div>
         </div>
 
-        <div class="tach-wrap">
-          <div class="tach-bar-bg">
-            <div id="hudRpmFill" class="tach-bar-fill"></div>
+        <div class="gear-side-col">
+          <div class="gear-badge-box">
+            <span class="gear-sub">GEAR</span>
+            <span id="hudGearVal" class="gear-num">1</span>
           </div>
-          <div class="tach-labels">
-            <span id="hudRpmVal">850 RPM</span>
-            <span id="hudInputSource">KEYBOARD</span>
-          </div>
-        </div>
-
-        <div class="gear-badge-box">
-          <span class="gear-sub">GEAR</span>
-          <span id="hudGearVal" class="gear-num">P</span>
+          <div id="hudShiftAlert" class="shift-pill hidden">SHIFT ▲</div>
+          <div id="hudInputSource" class="source-tag">KEYBOARD</div>
         </div>
       </div>
     </footer>
@@ -184,3 +247,4 @@
     <script type="module" src="/game/main.js"></script>
   </body>
 </html>
+

@@ -221,8 +221,8 @@ async function startServer(): Promise<void> {
       const throttle = Math.max(0, Math.min(1, Number(payload[3]) || 0));
       const brake = Math.max(0, Math.min(1, Number(payload[4]) || 0));
       const handbrake = payload[5] ? 1 : 0;
-      const rawGear = String(payload[6] || 'P');
-      const gear = rawGear === 'P' || rawGear === 'R' || rawGear === 'N' || rawGear === 'D' ? rawGear : 'P';
+      const rawGear = String(payload[6] || '1');
+      const gear = ['R', 'N', '1', '2', '3', '4', '5'].includes(rawGear) ? rawGear : '1';
       const seq = Number(payload[7]) || 0;
 
       io.to(room.desktopSocketId).volatile.emit('ctrl:t', [
@@ -235,6 +235,14 @@ async function startServer(): Promise<void> {
         gear,
         seq,
       ]);
+    });
+
+    // ~15Hz desktop-to-controller HUD sync: [speedKmh, rpm, gear]
+    socket.on('desk:hud', (payload: unknown) => {
+      if (!Array.isArray(payload) || payload.length < 3) return;
+      const room = roomManager.getRoomByDesktop(socket.id);
+      if (!room || !room.controllerSocketId) return;
+      io.to(room.controllerSocketId).volatile.emit('ctrl:hud', payload);
     });
 
     socket.on('disconnect', (reason) => {

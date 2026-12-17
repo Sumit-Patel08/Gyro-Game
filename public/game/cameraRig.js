@@ -13,10 +13,9 @@ export class CameraRig {
     this.currentPos = new THREE.Vector3(0, 3.2, 8);
     this.currentLookAt = new THREE.Vector3(0, 1, -6);
 
-    // Orbit state
     this.orbitYaw = 0.4;
     this.orbitPitch = 0.32;
-    this.orbitDist = 9.0;
+    this.orbitDist = 9.5;
     this.dragging = false;
     this.lastX = 0;
     this.lastY = 0;
@@ -45,7 +44,7 @@ export class CameraRig {
         (e) => {
           if (this.getMode() !== 'orbit') return;
           e.preventDefault();
-          this.orbitDist = clamp(this.orbitDist + e.deltaY * 0.008, 4.5, 22);
+          this.orbitDist = clamp(this.orbitDist + e.deltaY * 0.008, 4.5, 24);
         },
         { passive: false }
       );
@@ -65,23 +64,29 @@ export class CameraRig {
     const mode = this.getMode();
     const fwdX = -Math.sin(physicsState.heading);
     const fwdZ = -Math.cos(physicsState.heading);
+    const slopeSin = Math.sin(physicsState.roadPitch || 0);
+    const speedNorm = clamp(physicsState.speedKmh / 300, 0, 1);
+
+    // Subtle high-speed & collision shake (NFS style)
+    const shakeAmp =
+      (physicsState.impactStrength || 0) * 0.24 + (speedNorm > 0.72 ? (speedNorm - 0.72) * 0.07 : 0);
+    const shakeX = shakeAmp > 0 ? (Math.random() - 0.5) * shakeAmp : 0;
+    const shakeY = shakeAmp > 0 ? (Math.random() - 0.5) * shakeAmp : 0;
 
     if (mode === 'hood') {
-      const targetPos = new THREE.Vector3(
-        physicsState.x + fwdX * 0.25,
-        physicsState.y + 1.38,
-        physicsState.z + fwdZ * 0.25
+      this.currentPos.set(
+        physicsState.x + fwdX * 0.35 + shakeX * 0.4,
+        physicsState.y + 1.38 + shakeY * 0.4,
+        physicsState.z + fwdZ * 0.35
       );
-      const targetLook = new THREE.Vector3(
-        physicsState.x + fwdX * 18,
-        physicsState.y + 1.15,
-        physicsState.z + fwdZ * 18
+      this.currentLookAt.set(
+        physicsState.x + fwdX * 22,
+        physicsState.y + 1.2 + slopeSin * 22,
+        physicsState.z + fwdZ * 22
       );
-      this.currentPos.copy(targetPos);
-      this.currentLookAt.copy(targetLook);
       this.camera.position.copy(this.currentPos);
       this.camera.lookAt(this.currentLookAt);
-      this.camera.fov = 66 + clamp(physicsState.speedKmh / 180, 0, 1) * 10;
+      this.camera.fov = 66 + speedNorm * 16;
       this.camera.updateProjectionMatrix();
       return;
     }
@@ -105,34 +110,34 @@ export class CameraRig {
       return;
     }
 
-    // Spring-damped Chase Camera
-    const speedNorm = clamp(physicsState.speedKmh / 180, 0, 1);
-    const chaseDist = 7.1 + speedNorm * 1.4;
-    const chaseHeight = 2.75 + speedNorm * 0.35;
+    // Dynamic NFS/Asphalt-style spring-damped Chase Camera
+    const chaseDist = 6.9 + speedNorm * 1.9;
+    const chaseHeight = 2.55 + speedNorm * 0.35 - slopeSin * 2.2;
 
     const desiredPos = new THREE.Vector3(
-      physicsState.x - fwdX * chaseDist,
-      physicsState.y + chaseHeight,
+      physicsState.x - fwdX * chaseDist + shakeX,
+      physicsState.y + chaseHeight + shakeY,
       physicsState.z - fwdZ * chaseDist
     );
     const desiredLook = new THREE.Vector3(
-      physicsState.x + fwdX * 6.5,
-      physicsState.y + 1.05,
-      physicsState.z + fwdZ * 6.5
+      physicsState.x + fwdX * 8.0,
+      physicsState.y + 1.15 + slopeSin * 8.0,
+      physicsState.z + fwdZ * 8.0
     );
 
-    const posAlpha = 1 - Math.exp(-8.5 * dt);
-    const lookAlpha = 1 - Math.exp(-12.0 * dt);
+    const posAlpha = 1 - Math.exp(-9.5 * dt);
+    const lookAlpha = 1 - Math.exp(-13.5 * dt);
     this.currentPos.lerp(desiredPos, posAlpha);
     this.currentLookAt.lerp(desiredLook, lookAlpha);
 
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLookAt);
 
-    const targetFov = 58 + speedNorm * 14;
+    const targetFov = 58 + speedNorm * 22;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov += (targetFov - this.camera.fov) * clamp(6 * dt, 0, 1);
+      this.camera.fov += (targetFov - this.camera.fov) * clamp(7 * dt, 0, 1);
       this.camera.updateProjectionMatrix();
     }
   }
 }
+

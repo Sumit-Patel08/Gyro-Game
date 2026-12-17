@@ -1,0 +1,5 @@
+To open port:
+New-NetFirewallRule -DisplayName "LocalWheel HTTPS Server (Port 3000)" -Direction Inbound -Protocol TCP -LocalPort 3000 -Profile Private -Action Allow
+
+To close port:
+Remove-NetFirewallRule -DisplayName "LocalWheel HTTPS Server (Port 3000)"

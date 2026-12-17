@@ -13,12 +13,13 @@ const rotateNotice = document.getElementById('rotateNotice');
 const connDot = document.getElementById('connDot');
 const roomBadge = document.getElementById('roomBadge');
 const pingBadge = document.getElementById('pingBadge');
-const wakeBadge = document.getElementById('wakeBadge');
+const speedChip = document.getElementById('speedChip');
 const tiltDegLabel = document.getElementById('tiltDegLabel');
 const steerNormLabel = document.getElementById('steerNormLabel');
 const steerRawMarker = document.getElementById('steerRawMarker');
 const steerFill = document.getElementById('steerFill');
 const modeToggleBtn = document.getElementById('modeToggleBtn');
+const shiftLeds = Array.from(document.querySelectorAll('#shiftLedBar .led'));
 
 const throttlePedal = document.getElementById('throttlePedal');
 const throttleFill = document.getElementById('throttleFill');
@@ -28,7 +29,12 @@ const brakeFill = document.getElementById('brakeFill');
 const brakePct = document.getElementById('brakePct');
 const handbrakeBtn = document.getElementById('handbrakeBtn');
 
-const gearButtons = Array.from(document.querySelectorAll('.gear-btn'));
+const downshiftBtn = document.getElementById('downshiftBtn');
+const upshiftBtn = document.getElementById('upshiftBtn');
+const activeGearDisplay = document.getElementById('activeGearDisplay');
+const gearPips = Array.from(document.querySelectorAll('#gearPips .pip'));
+const auxGearBtns = Array.from(document.querySelectorAll('.aux-gear-btn'));
+
 const touchSteerPanel = document.getElementById('touchSteerPanel');
 const touchSteerVal = document.getElementById('touchSteerVal');
 const touchSteerSlider = document.getElementById('touchSteerSlider');
@@ -43,6 +49,7 @@ const deadzoneBtn = document.getElementById('deadzoneBtn');
 const sensorModeText = document.getElementById('sensorModeText');
 
 const DEADZONE_PRESETS = [3, 5, 1, 0];
+const FORWARD_GEARS = ['1', '2', '3', '4', '5'];
 const TELEMETRY_HZ = 60;
 
 const urlParams = new URLSearchParams(window.location.search);
@@ -70,19 +77,27 @@ const controllerState = {
   mode: 'gyro', // 'gyro' | 'touch'
   gyroAvailable: false,
   gyroEventsCount: 0,
+  hasAutoCalibrated: false,
   steer: 0,
   rawSteer: 0,
   rawDeg: 0,
   throttle: 0,
   brake: 0,
   handbrake: 0,
-  gear: 'P',
+  gear: '1',
   deadzoneIndex: 0,
   touchSliderSteer: 0,
   nudgeSteer: 0,
   seq: 0,
   wakeLock: null,
 };
+
+function isIosNonSafariBrowser() {
+  const ua = navigator.userAgent || '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isThirdPartyIos = /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  return isIos && isThirdPartyIos;
+}
 
 function haptic(ms = 14) {
   if (typeof navigator.vibrate === 'function') {
@@ -94,6 +109,58 @@ function setConnectionVisual(kind) {
   connDot.className = `conn-dot conn-${kind}`;
 }
 
+function renderGearUI() {
+  const g = controllerState.gear;
+  activeGearDisplay.textContent = g;
+  activeGearDisplay.style.color =
+    g === 'R' ? '#f59e0b' : g === 'N' ? '#94a3b8' : '#38bdf8';
+
+  gearPips.forEach((pip) => {
+    pip.classList.toggle('active', pip.dataset.g === g);
+  });
+
+  auxGearBtns.forEach((btn) => {
+    const bg = btn.dataset.gear;
+    btn.classList.toggle(
+      'active',
+      bg === g || (bg === '1' && FORWARD_GEARS.includes(g))
+    );
+  });
+}
+renderGearUI();
+
+function setGear(nextGear) {
+  if (!['R', 'N', '1', '2', '3', '4', '5'].includes(nextGear)) return;
+  if (controllerState.gear === nextGear) return;
+  controllerState.gear = nextGear;
+  renderGearUI();
+  haptic(18);
+}
+
+function upshift() {
+  const g = controllerState.gear;
+  if (g === 'R') setGear('N');
+  else if (g === 'N') setGear('1');
+  else {
+    const idx = FORWARD_GEARS.indexOf(g);
+    if (idx >= 0 && idx < FORWARD_GEARS.length - 1) {
+      setGear(FORWARD_GEARS[idx + 1]);
+    }
+  }
+}
+
+function downshift() {
+  const g = controllerState.gear;
+  if (g === '1') setGear('N');
+  else if (g === 'N') setGear('R');
+  else {
+    const idx = FORWARD_GEARS.indexOf(g);
+    if (idx > 0) {
+      setGear(FORWARD_GEARS[idx - 1]);
+    }
+  }
+}
+
 function checkOrientationBanner() {
   const isPortrait = window.innerHeight > window.innerWidth;
   rotateNotice.classList.toggle('hidden', !isPortrait);
@@ -102,22 +169,14 @@ window.addEventListener('resize', checkOrientationBanner);
 window.addEventListener('orientationchange', checkOrientationBanner);
 checkOrientationBanner();
 
-// Prevent iOS Safari pinch-zoom gestures
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 
 async function acquireWakeLock() {
-  if (!('wakeLock' in navigator)) {
-    wakeBadge.textContent = 'Wake: N/A';
-    return;
-  }
+  if (!('wakeLock' in navigator)) return;
   try {
     controllerState.wakeLock = await navigator.wakeLock.request('screen');
-    wakeBadge.textContent = 'Wake: ON';
-    controllerState.wakeLock.addEventListener('release', () => {
-      wakeBadge.textContent = 'Wake: OFF';
-    });
   } catch {
-    wakeBadge.textContent = 'Wake: Fallback';
+    // Graceful fallback
   }
 }
 
@@ -127,7 +186,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Socket.IO connection
+// Socket.IO Connection
 const socket = io({
   transports: ['websocket', 'polling'],
 });
@@ -186,6 +245,27 @@ socket.on('disconnect', () => {
   pingBadge.textContent = '-- ms';
 });
 
+// Desktop -> Controller HUD Sync ([speedKmh, rpm, gear])
+socket.on('ctrl:hud', (payload) => {
+  if (!Array.isArray(payload) || payload.length < 3) return;
+  const speed = Math.round(Number(payload[0]) || 0);
+  const rpm = Number(payload[1]) || 880;
+  speedChip.textContent = `${speed} KM/H`;
+
+  const litCount = Math.round(clamp((rpm - 2600) / 4800, 0, 1) * shiftLeds.length);
+  shiftLeds.forEach((led, idx) => {
+    led.className = 'led';
+    if (idx < litCount) {
+      if (idx < 3) led.classList.add('on-green');
+      else if (idx < 6) led.classList.add('on-amber');
+      else led.classList.add('on-red');
+    }
+  });
+
+  const shouldShift = rpm > 6700 && FORWARD_GEARS.includes(controllerState.gear) && controllerState.gear !== '5';
+  upshiftBtn.classList.toggle('shift-alert', shouldShift);
+});
+
 // RTT Ping loop (1 Hz)
 let lastMeasuredRttMs = null;
 setInterval(() => {
@@ -217,10 +297,20 @@ function handleDeviceOrientation(event) {
   controllerState.gyroEventsCount += 1;
   controllerState.gyroAvailable = true;
 
-  if (controllerState.mode !== 'gyro') return;
-
   const angle = getScreenOrientationAngle();
   const res = processor.processOrientation(event.beta, event.gamma, angle);
+
+  if (!controllerState.hasAutoCalibrated) {
+    controllerState.hasAutoCalibrated = true;
+    processor.calibrateCenter();
+    controllerState.rawDeg = 0;
+    controllerState.rawSteer = 0;
+    controllerState.steer = 0;
+    return;
+  }
+
+  if (controllerState.mode !== 'gyro') return;
+
   controllerState.rawDeg = res.relativeDeg;
   controllerState.rawSteer = res.rawNormalized;
   controllerState.steer = res.steer;
@@ -234,7 +324,21 @@ function attachOrientationListener() {
   orientationListenerAttached = true;
 }
 
-async function requestMotionPermissionAndStart(preferTouchOnly = false) {
+function requestIosOrientationPermissionSync() {
+  if (
+    typeof window.DeviceOrientationEvent !== 'undefined' &&
+    typeof window.DeviceOrientationEvent.requestPermission === 'function'
+  ) {
+    try {
+      return window.DeviceOrientationEvent.requestPermission();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+  return null;
+}
+
+async function activateControllerSession(preferTouchOnly = false, permissionPromise = null) {
   if (!activeRoomId && manualRoomInput.value.trim()) {
     const nextCode = manualRoomInput.value.trim().toUpperCase();
     const nextUrl = new URL(window.location.href);
@@ -248,7 +352,51 @@ async function requestMotionPermissionAndStart(preferTouchOnly = false) {
     return;
   }
 
-  // Attempt landscape lock (gracefully ignored where unsupported, e.g. iOS Safari)
+  if (!preferTouchOnly) {
+    if (!window.isSecureContext) {
+      setSteeringMode('touch', 'HTTPS required for gyro — Touch fallback');
+      startOverlay.classList.add('hidden');
+    } else if (typeof window.DeviceOrientationEvent === 'undefined') {
+      setSteeringMode('touch', 'No gyro sensor — Touch fallback');
+      startOverlay.classList.add('hidden');
+    } else {
+      let granted = true;
+      if (permissionPromise) {
+        try {
+          const permission = await permissionPromise;
+          granted = permission === 'granted';
+        } catch {
+          granted = false;
+        }
+      }
+
+      if (!granted) {
+        const msg = isIosNonSafariBrowser()
+          ? 'Open in Safari for iOS gyro — Touch fallback'
+          : 'Motion denied — Touch fallback';
+        setSteeringMode('touch', msg);
+        startOverlay.classList.add('hidden');
+      } else {
+        attachOrientationListener();
+        setSteeringMode('gyro', 'Waiting for gyro...');
+        startOverlay.classList.add('hidden');
+
+        const countBefore = controllerState.gyroEventsCount;
+        setTimeout(() => {
+          if (controllerState.gyroEventsCount === countBefore && controllerState.mode === 'gyro') {
+            const msg = isIosNonSafariBrowser()
+              ? 'Use Safari on iPhone for gyro — Touch fallback'
+              : 'No gyro events — Touch fallback';
+            setSteeringMode('touch', msg);
+          }
+        }, 1600);
+      }
+    }
+  } else {
+    setSteeringMode('touch', 'Touch steering enabled');
+    startOverlay.classList.add('hidden');
+  }
+
   try {
     if (screen.orientation?.lock) {
       await screen.orientation.lock('landscape');
@@ -256,63 +404,91 @@ async function requestMotionPermissionAndStart(preferTouchOnly = false) {
   } catch {
     // Expected on iOS Safari
   }
-
   await acquireWakeLock();
   haptic(20);
+}
 
-  if (preferTouchOnly) {
+enableSensorsBtn.addEventListener('click', () => {
+  const permissionPromise = requestIosOrientationPermissionSync();
+  activateControllerSession(false, permissionPromise);
+});
+
+useTouchFallbackBtn.addEventListener('click', () => {
+  activateControllerSession(true, null);
+});
+
+modeToggleBtn.addEventListener('click', async () => {
+  if (controllerState.mode === 'gyro') {
+    haptic(12);
     setSteeringMode('touch', 'Touch steering enabled');
-    startOverlay.classList.add('hidden');
     return;
   }
 
-  if (typeof window.DeviceOrientationEvent === 'undefined') {
-    setSteeringMode('touch', 'No gyro sensor — Touch fallback');
-    startOverlay.classList.add('hidden');
-    return;
-  }
+  const permissionPromise = !controllerState.gyroAvailable
+    ? requestIosOrientationPermissionSync()
+    : null;
+  haptic(12);
 
-  try {
-    if (typeof window.DeviceOrientationEvent.requestPermission === 'function') {
-      const permission = await window.DeviceOrientationEvent.requestPermission();
+  if (permissionPromise) {
+    try {
+      const permission = await permissionPromise;
       if (permission !== 'granted') {
-        setSteeringMode('touch', 'Motion denied — Touch fallback');
-        startOverlay.classList.add('hidden');
+        const msg = isIosNonSafariBrowser()
+          ? 'Open in Safari for iOS gyro'
+          : 'Motion permission denied';
+        setSteeringMode('touch', msg);
         return;
       }
+    } catch {
+      const msg = isIosNonSafariBrowser()
+        ? 'Open in Safari for iOS gyro'
+        : 'Gyro blocked in browser';
+      setSteeringMode('touch', msg);
+      return;
     }
+  }
 
-    attachOrientationListener();
-    setSteeringMode('gyro', 'Calibrating gyro...');
-    startOverlay.classList.add('hidden');
+  attachOrientationListener();
+  setSteeringMode('gyro', controllerState.gyroAvailable ? 'Gyro active' : 'Waiting for gyro...');
 
-    // Auto-fallback if device has no gyro hardware (events never fire within 1.5s)
+  if (!controllerState.gyroAvailable) {
     const countBefore = controllerState.gyroEventsCount;
     setTimeout(() => {
       if (controllerState.gyroEventsCount === countBefore && controllerState.mode === 'gyro') {
-        setSteeringMode('touch', 'No gyro events — Touch fallback');
-      } else if (controllerState.gyroEventsCount > countBefore) {
-        processor.calibrateCenter();
+        const msg = isIosNonSafariBrowser()
+          ? 'Use Safari on iPhone for gyro'
+          : 'No gyro events — Touch fallback';
+        setSteeringMode('touch', msg);
       }
     }, 1500);
-  } catch (err) {
-    console.warn('[Controller] Motion permission error:', err);
-    setSteeringMode('touch', 'Sensor error — Touch fallback');
-    startOverlay.classList.add('hidden');
   }
-}
+});
 
-enableSensorsBtn.addEventListener('click', () => requestMotionPermissionAndStart(false));
-useTouchFallbackBtn.addEventListener('click', () => requestMotionPermissionAndStart(true));
+// Paddle Shifters (1-5 Upshift / Downshift + R/N)
+upshiftBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  upshiftBtn.classList.add('pressed');
+  upshift();
+});
+const releaseUp = () => upshiftBtn.classList.remove('pressed');
+upshiftBtn.addEventListener('pointerup', releaseUp);
+upshiftBtn.addEventListener('pointercancel', releaseUp);
 
-modeToggleBtn.addEventListener('click', () => {
-  haptic(12);
-  if (controllerState.mode === 'gyro') {
-    setSteeringMode('touch', 'Touch steering enabled');
-  } else {
-    attachOrientationListener();
-    setSteeringMode('gyro', controllerState.gyroAvailable ? 'Gyro active' : 'Waiting for gyro...');
-  }
+downshiftBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  downshiftBtn.classList.add('pressed');
+  downshift();
+});
+const releaseDown = () => downshiftBtn.classList.remove('pressed');
+downshiftBtn.addEventListener('pointerup', releaseDown);
+downshiftBtn.addEventListener('pointercancel', releaseDown);
+
+auxGearBtns.forEach((btn) => {
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const g = btn.dataset.gear;
+    if (g) setGear(g);
+  });
 });
 
 // Multi-Touch PointerEvents Analog Pedals
@@ -321,9 +497,8 @@ function bindAnalogPedal(el, fillEl, pctEl, onValue) {
 
   function computeFromEvent(e) {
     const rect = el.getBoundingClientRect();
-    // Touching bottom gives ~0.35 minimum engagement; sliding up increases smoothly to 1.00
     const normalizedY = 1 - clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
-    return clamp(0.3 + normalizedY * 0.7, 0.25, 1);
+    return clamp(0.32 + normalizedY * 0.68, 0.25, 1);
   }
 
   function updatePedal() {
@@ -368,7 +543,6 @@ bindAnalogPedal(brakePedal, brakeFill, brakePct, (val) => {
   controllerState.brake = val;
 });
 
-// Handbrake multi-touch button
 const handbrakePointers = new Set();
 handbrakeBtn.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -432,19 +606,6 @@ function bindSteerNudge(btn, value) {
 bindSteerNudge(steerLeftBtn, -1);
 bindSteerNudge(steerRightBtn, 1);
 
-// Gear Selector (P / R / N / D)
-gearButtons.forEach((btn) => {
-  btn.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    const gear = btn.dataset.gear;
-    if (!gear) return;
-    controllerState.gear = gear;
-    gearButtons.forEach((b) => b.classList.toggle('active', b === btn));
-    haptic(16);
-  });
-});
-
-// Calibration, Sensitivity & Deadzone
 calibrateBtn.addEventListener('click', () => {
   processor.calibrateCenter();
   controllerState.steer = 0;
@@ -468,11 +629,10 @@ deadzoneBtn.addEventListener('click', () => {
   controllerState.deadzoneIndex = (controllerState.deadzoneIndex + 1) % DEADZONE_PRESETS.length;
   const dz = DEADZONE_PRESETS[controllerState.deadzoneIndex];
   processor.setDeadzoneDeg(dz);
-  deadzoneBtn.textContent = dz === 0 ? 'Deadzone: OFF' : `Deadzone: ±${dz}°`;
+  deadzoneBtn.textContent = dz === 0 ? 'DZ: OFF' : `DZ: ±${dz}°`;
   haptic(10);
 });
 
-// Render Gauge & 60Hz Volatile Emit Loop
 function renderSteeringGauge(steer, rawSteer, deg) {
   tiltDegLabel.textContent = `${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°`;
   steerNormLabel.textContent = `${steer >= 0 ? '+' : ''}${steer.toFixed(2)}`;
@@ -504,7 +664,6 @@ setInterval(() => {
   if (!socket.connected || !controllerState.paired) return;
 
   controllerState.seq = (controllerState.seq + 1) & 0xffff;
-  // Compact volatile emit at ~60Hz so stale packets drop instead of queuing latency
   socket.volatile.emit('ctrl:t', [
     Math.round(controllerState.steer * 1000) / 1000,
     Math.round(controllerState.rawSteer * 1000) / 1000,
@@ -516,3 +675,4 @@ setInterval(() => {
     controllerState.seq,
   ]);
 }, 1000 / TELEMETRY_HZ);
+

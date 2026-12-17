@@ -14,13 +14,11 @@ test('SensorProcessor: landscape 90 vs -90/270 steers left (-) and right (+) con
   assert.equal(normalizeOrientationAngle(-90), 270);
   assert.equal(normalizeOrientationAngle(90), 90);
 
-  // Landscape-Left (90 deg): positive beta = clockwise / steer right (+), negative = left (-)
   const right90 = computeSteeringRollDeg(22, -60, 90);
   const left90 = computeSteeringRollDeg(-22, -60, 90);
   assert.ok(right90 > 20 && right90 < 24, `Expected ~+22 deg, got ${right90}`);
   assert.ok(left90 < -20 && left90 > -24, `Expected ~-22 deg, got ${left90}`);
 
-  // Landscape-Right (-90 / 270 deg): axis flips cleanly so right is still (+) and left is still (-)
   const right270 = computeSteeringRollDeg(-22, 60, 270);
   const left270 = computeSteeringRollDeg(22, 60, -90);
   assert.ok(right270 > 20 && right270 < 24, `Expected ~+22 deg, got ${right270}`);
@@ -39,57 +37,74 @@ test('SensorProcessor: gimbal-lock continuity near vertical pitch (|gamma| ~ 90 
 test('SensorProcessor: calibration offset tare, deadzone, EMA smoothing, and [-1, 1] clamping', () => {
   const proc = new SensorProcessor({ maxTiltDeg: 45, deadzoneDeg: 3, emaAlpha: 0.5 });
 
-  // Hold phone tilted +12 deg as resting "center"
   proc.processOrientation(12, -50, 90);
   const offset = proc.calibrateCenter();
   assert.ok(Math.abs(offset - 12) < 0.1);
 
-  // Within +/-3 deg of calibrated center -> deadzone outputs exact 0
   const insideDeadzone = proc.processOrientation(14.5, -50, 90);
   assert.equal(insideDeadzone.steer, 0);
 
-  // Extreme tilt (+85 deg) -> strictly clamped to +1.0 after EMA settles
   let latest = 0;
   for (let i = 0; i < 40; i++) {
     latest = proc.processOrientation(85, -50, 90).steer;
   }
   assert.ok(latest <= 1 && latest > 0.99, `Expected clamped +1, got ${latest}`);
 
-  // Extreme opposite tilt (-85 deg) -> strictly clamped to -1.0
   for (let i = 0; i < 40; i++) {
     latest = proc.processOrientation(-85, -50, 90).steer;
   }
   assert.ok(latest >= -1 && latest < -0.99, `Expected clamped -1, got ${latest}`);
 });
 
-test('VehiclePhysics: gears (P/R/D), steering yaw sign, drift, and track boundary clamp', () => {
+test('VehiclePhysics: M5 5-speed sequential gears (1-5), high top speed, drift, and hurdle collisions', () => {
   const sampler = new TrackSampler();
+  assert.ok(sampler.totalLength > 1500, `Expected long mountain circuit > 1.5km, got ${sampler.totalLength}`);
+
   const physics = new VehiclePhysics(sampler);
+  assert.ok(physics.hurdles.length >= 15, 'Expected track hurdles (barriers + cones)');
 
-  // 1. Park holds car stationary even with throttle
+  // 1. Neutral should not accelerate the car forward
   for (let i = 0; i < 30; i++) {
-    physics.step({ steer: 0, throttle: 1, brake: 0, handbrake: 0, gear: 'P' }, 1 / 60);
+    physics.step({ steer: 0, throttle: 1, brake: 0, handbrake: 0, gear: 'N' }, 1 / 60);
   }
-  assert.equal(physics.speed, 0);
+  assert.ok(Math.abs(physics.speed) < 0.5, 'Neutral should coast without accelerating');
 
-  // 2. Drive accelerates forward (-Z)
-  for (let i = 0; i < 120; i++) {
-    physics.step({ steer: 0, throttle: 1, brake: 0, handbrake: 0, gear: 'D' }, 1 / 60);
+  // 2. Sequential 1 -> 5 shift reaches high BMW M5 Competition speed (> 260 km/h)
+  const shiftSchedule = [
+    { gear: '1', ticks: 65 },
+    { gear: '2', ticks: 75 },
+    { gear: '3', ticks: 95 },
+    { gear: '4', ticks: 120 },
+    { gear: '5', ticks: 240 },
+  ];
+  for (const stage of shiftSchedule) {
+    for (let i = 0; i < stage.ticks; i++) {
+      physics.step({ steer: 0, throttle: 1, brake: 0, handbrake: 0, gear: stage.gear }, 1 / 60);
+    }
   }
-  assert.ok(physics.speed > 15, `Expected forward speed > 15 m/s, got ${physics.speed}`);
-  assert.ok(physics.z < -10, `Expected forward travel along -Z, got z=${physics.z}`);
+  assert.ok(physics.speedKmh > 255, `Expected M5 speed > 255 km/h in 5th gear, got ${physics.speedKmh}`);
 
-  // 3. Positive steer turns right (heading decreases in Three.js)
+  // 3. Handbrake cornering triggers drift and positive steer turns right
   const headingBefore = physics.heading;
-  for (let i = 0; i < 30; i++) {
-    physics.step({ steer: 0.8, throttle: 0.5, brake: 0, handbrake: 1, gear: 'D' }, 1 / 60);
+  for (let i = 0; i < 25; i++) {
+    physics.step({ steer: 0.8, throttle: 0.5, brake: 0, handbrake: 1, gear: '4' }, 1 / 60);
   }
-  assert.ok(physics.heading < headingBefore, 'Positive steer should turn car right (decrease heading)');
-  assert.ok(physics.drifting, 'Handbrake turn at speed should engage drift state');
+  assert.ok(physics.heading < headingBefore, 'Positive steer should decrease heading');
+  assert.ok(physics.drifting, 'Handbrake corner at speed should engage drift state');
 
-  // 4. Outer wall collision clamps vehicle inside TRACK_WALL_HALF_WIDTH
-  physics.x = 500;
-  physics.z = 500;
+  // 4. Knockable cone hurdle collision launches cone
+  const cone = physics.hurdles.find((h) => h.type === 'cone');
+  assert.ok(cone, 'Expected at least one cone hurdle');
+  physics.x = cone.x;
+  physics.z = cone.z + 0.5;
+  physics.vx = 0;
+  physics.vz = -25;
+  physics.step({ steer: 0, throttle: 0, brake: 0, handbrake: 0, gear: '3' }, 1 / 60);
+  assert.equal(cone.knocked, true, 'Driving through cone should knock it flying');
+
+  // 5. Outer wall collision clamps position inside TRACK_WALL_HALF_WIDTH
+  physics.x = 900;
+  physics.z = 900;
   physics.vx = 40;
   physics.vz = 40;
   physics.step({ steer: 0, throttle: 0, brake: 0, handbrake: 0, gear: 'N' }, 1 / 60);
@@ -112,7 +127,6 @@ test('RoomManager & LAN discovery: room lifecycle and virtual adapter filtering'
   assert.equal(okJoin.ok, true);
   assert.equal(okJoin.room.controllerMeta?.deviceLabel, 'iPhone (Safari)');
 
-  // Superseded controller takeover
   const takeover = rm.joinController(room.roomId, 'ctrl-2', 'Mozilla/5.0 (iPhone)');
   assert.equal(takeover.ok, true);
   assert.equal(takeover.supersededControllerId, 'ctrl-1');
@@ -126,3 +140,4 @@ test('RoomManager & LAN discovery: room lifecycle and virtual adapter filtering'
     assert.ok(!iface.address.startsWith('169.254.'), 'Link-local APIPA should be excluded');
   }
 });
+

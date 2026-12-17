@@ -1,8 +1,8 @@
 :root {
   --bg-primary: #070b14;
-  --bg-surface: rgba(15, 23, 42, 0.9);
+  --bg-surface: rgba(13, 20, 36, 0.92);
   --bg-elevated: #17223b;
-  --border-subtle: rgba(148, 163, 184, 0.2);
+  --border-subtle: rgba(148, 163, 184, 0.22);
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --accent-blue: #38bdf8;
@@ -37,6 +37,13 @@ body {
   z-index: 1;
 }
 
+.m-stripe {
+  height: 4px;
+  border-radius: 6px;
+  margin-bottom: 14px;
+  background: linear-gradient(90deg, #0ea5e9 0 33.3%, #1d4ed8 33.3% 66.6%, #ef4444 66.6% 100%);
+}
+
 /* Top HUD Bar */
 .hud-topbar {
   position: fixed;
@@ -46,9 +53,16 @@ body {
   z-index: 20;
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   pointer-events: none;
+}
+
+.hud-left-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
 }
 
 .hud-brand,
@@ -60,23 +74,23 @@ body {
 }
 
 .hud-brand {
-  background: rgba(9, 14, 28, 0.78);
+  background: rgba(9, 14, 28, 0.8);
   border: 1px solid var(--border-subtle);
   backdrop-filter: blur(10px);
-  padding: 7px 14px 7px 8px;
-  border-radius: 14px;
+  padding: 6px 14px 6px 7px;
+  border-radius: 13px;
 }
 
 .brand-mark {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #38bdf8, #2563eb);
+  border-radius: 9px;
+  background: linear-gradient(135deg, #0ea5e9, #1d4ed8);
   display: grid;
   place-items: center;
-  font-weight: 800;
-  font-size: 0.9rem;
-  color: #04111f;
+  font-weight: 900;
+  font-size: 0.88rem;
+  color: #f8fafc;
 }
 
 .brand-name {
@@ -87,14 +101,41 @@ body {
 
 .room-pill {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   letter-spacing: 0.06em;
-  padding: 4px 9px;
+  padding: 4px 8px;
   border-radius: 7px;
   background: rgba(56, 189, 248, 0.14);
   color: var(--accent-blue);
   border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.lap-card {
+  display: flex;
+  gap: 14px;
+  background: rgba(9, 14, 28, 0.78);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(10px);
+  border-radius: 12px;
+  padding: 7px 14px;
+}
+
+.lap-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lap-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+}
+
+.lap-cell strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88rem;
 }
 
 .status-badge {
@@ -104,7 +145,7 @@ body {
   padding: 8px 13px;
   border-radius: 999px;
   font-weight: 600;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   border: 1px solid var(--border-subtle);
   background: rgba(9, 14, 28, 0.84);
   backdrop-filter: blur(10px);
@@ -145,21 +186,21 @@ body {
 
 .ping-sub {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   opacity: 0.85;
   padding-left: 6px;
   border-left: 1px solid rgba(255, 255, 255, 0.2);
 }
 
 .hud-btn {
-  padding: 8px 13px;
+  padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background: rgba(15, 23, 42, 0.85);
   backdrop-filter: blur(10px);
   color: var(--text-primary);
   font-weight: 600;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   cursor: pointer;
 }
 
@@ -433,12 +474,12 @@ select {
   color: var(--text-primary);
 }
 
-/* Bottom Racing HUD */
+/* Bottom NFS / Asphalt Racing HUD */
 .racing-hud {
   position: fixed;
-  bottom: 18px;
-  left: 20px;
-  right: 20px;
+  bottom: 16px;
+  left: 18px;
+  right: 18px;
   z-index: 15;
   display: flex;
   justify-content: space-between;
@@ -446,26 +487,54 @@ select {
   pointer-events: none;
 }
 
-.hud-cluster {
-  background: rgba(9, 14, 28, 0.8);
+.hud-left-bottom {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.minimap-card {
+  position: relative;
+  width: 156px;
+  height: 156px;
+  background: rgba(9, 14, 28, 0.82);
   border: 1px solid var(--border-subtle);
   backdrop-filter: blur(12px);
   border-radius: 18px;
-  padding: 12px 18px;
+  padding: 3px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.minimap-tag {
+  position: absolute;
+  bottom: 7px;
+  left: 10px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+}
+
+.hud-cluster {
+  background: rgba(9, 14, 28, 0.82);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  border-radius: 18px;
+  padding: 12px 16px;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 .hud-wheel-svg {
-  width: 68px;
-  height: 68px;
+  width: 62px;
+  height: 62px;
   transform-origin: center;
 }
 
 .hud-input-bars {
-  width: 110px;
+  width: 104px;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -474,15 +543,15 @@ select {
 .mini-bar-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 0.72rem;
+  gap: 7px;
+  font-size: 0.7rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--text-secondary);
 }
 
 .mini-bar-track {
   flex: 1;
-  height: 9px;
+  height: 8px;
   border-radius: 999px;
   background: #050914;
   overflow: hidden;
@@ -508,81 +577,103 @@ select {
   border: 1px solid var(--accent-amber);
   color: #fde68a;
   font-weight: 800;
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   letter-spacing: 0.08em;
 }
 
-.hud-speed-cluster {
-  gap: 18px;
+/* Tachometer & Speedometer Cluster */
+.hud-tach-cluster {
+  padding: 10px 18px;
+  gap: 14px;
 }
 
-.speed-readout {
+.tach-dial-wrap {
+  position: relative;
+  width: 152px;
+  height: 152px;
+}
+
+.tach-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.tach-center-text {
+  position: absolute;
+  inset: 0;
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 112px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-top: 8px;
 }
 
 .speed-num {
-  font-size: 2.7rem;
+  font-size: 2.55rem;
   font-weight: 900;
-  line-height: 1;
+  line-height: 0.95;
   font-variant-numeric: tabular-nums;
 }
 
 .speed-unit {
-  font-size: 0.76rem;
+  font-size: 0.68rem;
   font-weight: 700;
+  letter-spacing: 0.14em;
   color: var(--text-secondary);
+  margin-top: 2px;
 }
 
-.tach-wrap {
-  width: 170px;
+.rpm-sub {
+  margin-top: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
+  color: var(--accent-blue);
+}
+
+.gear-side-col {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-
-.tach-bar-bg {
-  height: 12px;
-  border-radius: 999px;
-  background: #050914;
-  border: 1px solid var(--border-subtle);
-  overflow: hidden;
-}
-
-.tach-bar-fill {
-  height: 100%;
-  width: 12%;
-  background: linear-gradient(90deg, #38bdf8 0%, #10b981 55%, #f59e0b 80%, #f43f5e 100%);
-}
-
-.tach-labels {
-  display: flex;
-  justify-content: space-between;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.72rem;
-  color: var(--text-secondary);
+  align-items: center;
+  gap: 7px;
 }
 
 .gear-badge-box {
   background: #050914;
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  border-radius: 12px;
-  padding: 6px 14px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 13px;
+  padding: 7px 16px;
   text-align: center;
-  min-width: 62px;
+  min-width: 68px;
 }
 
 .gear-sub {
   display: block;
-  font-size: 0.62rem;
-  letter-spacing: 0.1em;
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
   color: var(--text-secondary);
 }
 
 .gear-num {
-  font-size: 1.65rem;
+  font-size: 2rem;
   font-weight: 900;
   color: var(--accent-blue);
+  line-height: 1.05;
 }
+
+.shift-pill {
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #ef4444;
+  color: #fff;
+  font-weight: 900;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.7);
+}
+
+.source-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.64rem;
+  color: var(--text-secondary);
+}
+
