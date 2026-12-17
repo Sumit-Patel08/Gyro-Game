@@ -1,10 +1,11 @@
+import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import QRCode from 'qrcode';
-import { ensureAndLoadCertificates } from './certs.js';
+import { ensureAndLoadCertificates, type LoadedCerts } from './certs.js';
 import { discoverLanInterfaces, isAllowedHostIp } from './network.js';
 import { RoomManager } from './rooms.js';
 
@@ -16,11 +17,22 @@ const PUBLIC_DIR = path.join(PROJECT_ROOT, 'public');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
+const IS_CLOUD_PROXY = process.env.RENDER === 'true' || process.env.CLOUD_PROXY === 'true';
+
+function getPublicOrigin(req: Request): string {
+  const host = req.get('host') || `localhost:${PORT}`;
+  const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const proto = forwardedProto || (IS_CLOUD_PROXY ? 'https' : req.protocol) || 'https';
+  return `${proto}://${host}`;
+}
 
 async function startServer(): Promise<void> {
-  const certs = ensureAndLoadCertificates(PROJECT_ROOT);
+  const certs: LoadedCerts | null = IS_CLOUD_PROXY ? null : ensureAndLoadCertificates(PROJECT_ROOT);
   const app = express();
   app.disable('x-powered-by');
+  if (IS_CLOUD_PROXY) {
+    app.set('trust proxy', 1);
+  }
 
   const roomManager = new RoomManager();
 
@@ -55,14 +67,28 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get('/api/network', (_req: Request, res: Response) => {
+  app.get('/api/network', (req: Request, res: Response) => {
+    if (IS_CLOUD_PROXY) {
+      res.json({
+        mode: 'cloud',
+        port: PORT,
+        publicOrigin: getPublicOrigin(req),
+        primaryIp: null,
+        interfaces: [],
+        certMethod: 'cloud-proxy-tls',
+        certHosts: [],
+      });
+      return;
+    }
+
     const discovery = discoverLanInterfaces();
     res.json({
+      mode: 'local',
       port: PORT,
       primaryIp: discovery.primaryIp,
       interfaces: discovery.interfaces,
-      certMethod: certs.meta?.method ?? 'existing',
-      certHosts: certs.meta?.hosts ?? [],
+      certMethod: certs?.meta?.method ?? 'existing',
+      certHosts: certs?.meta?.hosts ?? [],
     });
   });
 
@@ -75,15 +101,22 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const discovery = discoverLanInterfaces();
-    const chosenIp = requestedIp || discovery.primaryIp || '127.0.0.1';
+    let controllerUrl = '';
+    let chosenIp = 'cloud';
 
-    if (!isAllowedHostIp(chosenIp)) {
-      res.status(400).json({ error: `IP "${chosenIp}" does not match any active host interface.` });
-      return;
+    if (IS_CLOUD_PROXY) {
+      controllerUrl = `${getPublicOrigin(req)}/controller?room=${encodeURIComponent(rawRoom)}`;
+    } else {
+      const discovery = discoverLanInterfaces();
+      chosenIp = requestedIp || discovery.primaryIp || '127.0.0.1';
+
+      if (!isAllowedHostIp(chosenIp)) {
+        res.status(400).json({ error: `IP "${chosenIp}" does not match any active host interface.` });
+        return;
+      }
+
+      controllerUrl = `https://${chosenIp}:${PORT}/controller?room=${encodeURIComponent(rawRoom)}`;
     }
-
-    const controllerUrl = `https://${chosenIp}:${PORT}/controller?room=${encodeURIComponent(rawRoom)}`;
 
     try {
       const svg = await QRCode.toString(controllerUrl, {
@@ -110,15 +143,17 @@ async function startServer(): Promise<void> {
     }
   });
 
-  const httpsServer = https.createServer(
-    {
-      key: certs.key,
-      cert: certs.cert,
-    },
-    app
-  );
+  const webServer = IS_CLOUD_PROXY
+    ? http.createServer(app)
+    : https.createServer(
+        {
+          key: certs!.key,
+          cert: certs!.cert,
+        },
+        app
+      );
 
-  const io = new SocketIOServer(httpsServer, {
+  const io = new SocketIOServer(webServer, {
     cors: {
       origin: false, // Same-origin HTTPS only
     },
@@ -263,16 +298,21 @@ async function startServer(): Promise<void> {
     });
   });
 
-  httpsServer.on('error', (err: NodeJS.ErrnoException) => {
+  webServer.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`[Error] Port ${PORT} is already in use. Close the other process or set PORT=<port>.`);
     } else {
-      console.error('[Error] HTTPS server error:', err);
+      console.error('[Error] Server error:', err);
     }
     process.exit(1);
   });
 
-  httpsServer.listen(PORT, HOST, () => {
+  webServer.listen(PORT, HOST, () => {
+    if (IS_CLOUD_PROXY) {
+      console.log(`LocalWheel Cloud Server listening on http://${HOST}:${PORT} (behind TLS proxy)`);
+      return;
+    }
+
     const discovery = discoverLanInterfaces();
     console.log('');
     console.log('======================================================');
@@ -285,7 +325,7 @@ async function startServer(): Promise<void> {
     } else {
       console.log('  [Warn] No active LAN IPv4 adapter detected. Connect to Wi-Fi or Hotspot.');
     }
-    console.log(`  TLS Certificate Mode:  ${certs.meta?.method ?? 'existing'}`);
+    console.log(`  TLS Certificate Mode:  ${certs?.meta?.method ?? 'existing'}`);
     console.log('');
     if (discovery.interfaces.length > 0) {
       console.log('  Detected LAN IPv4 Interfaces (by priority):');

@@ -56,7 +56,7 @@ test('SensorProcessor: calibration offset tare, deadzone, EMA smoothing, and [-1
   assert.ok(latest >= -1 && latest < -0.99, `Expected clamped -1, got ${latest}`);
 });
 
-test('VehiclePhysics: M5 5-speed sequential gears (1-5), high top speed, drift, and hurdle collisions', () => {
+test('VehiclePhysics: M5 5-speed gears, no high-speed bounce, no edge braking, and hurdle collisions', () => {
   const sampler = new TrackSampler();
   assert.ok(sampler.totalLength > 1500, `Expected long mountain circuit > 1.5km, got ${sampler.totalLength}`);
 
@@ -69,28 +69,66 @@ test('VehiclePhysics: M5 5-speed sequential gears (1-5), high top speed, drift, 
   }
   assert.ok(Math.abs(physics.speed) < 0.5, 'Neutral should coast without accelerating');
 
-  // 2. Sequential 1 -> 5 shift reaches high BMW M5 Competition speed (> 260 km/h)
+  // 2. Sequential 1 -> 5 shift reaches high BMW M5 Competition speed (> 280 km/h) with smooth Y
+  const straightPhysics = new VehiclePhysics({
+    samples: [{ x: 0, y: 0, z: 0, tx: 0, tz: -1, nx: 1, nz: 0, slope: 0 }],
+    totalLength: 5000,
+    queryPosition: () => ({
+      closestX: 0,
+      closestY: 0,
+      closestZ: 0,
+      offsetX: 0,
+      offsetZ: 0,
+      distanceFromCenter: 0,
+      tangentX: 0,
+      tangentZ: -1,
+      slope: 0,
+      progress: 0.1,
+      onAsphalt: true,
+      onKerb: false,
+      onGrass: false,
+    }),
+  });
   const shiftSchedule = [
     { gear: '1', ticks: 65 },
     { gear: '2', ticks: 75 },
     { gear: '3', ticks: 95 },
     { gear: '4', ticks: 120 },
-    { gear: '5', ticks: 240 },
+    { gear: '5', ticks: 260 },
   ];
+  let maxVerticalJitter = 0;
+  let prevY = 0;
   for (const stage of shiftSchedule) {
     for (let i = 0; i < stage.ticks; i++) {
-      physics.step({ steer: 0, throttle: 1, brake: 0, handbrake: 0, gear: stage.gear }, 1 / 60);
+      straightPhysics.step({ steer: 0, throttle: 1, brake: 0, handbrake: 0, gear: stage.gear }, 1 / 60);
+      maxVerticalJitter = Math.max(maxVerticalJitter, Math.abs(straightPhysics.y - prevY));
+      prevY = straightPhysics.y;
     }
   }
-  assert.ok(physics.speedKmh > 255, `Expected M5 speed > 255 km/h in 5th gear, got ${physics.speedKmh}`);
+  assert.ok(
+    straightPhysics.speedKmh > 280,
+    `Expected M5 speed > 280 km/h in 5th gear, got ${straightPhysics.speedKmh}`
+  );
+  assert.equal(maxVerticalJitter, 0, 'Flat high-speed run must have zero vertical bounce');
 
-  // 3. Handbrake cornering triggers drift and positive steer turns right
+  // 3. Handbrake drift at speed slides laterally while keeping momentum (doesn't stop dead)
+  physics.reset();
+  physics.vx = 0;
+  physics.vz = -40; // ~144 km/h
   const headingBefore = physics.heading;
-  for (let i = 0; i < 25; i++) {
-    physics.step({ steer: 0.8, throttle: 0.5, brake: 0, handbrake: 1, gear: '4' }, 1 / 60);
+  for (let i = 0; i < 36; i++) {
+    physics.step({ steer: 0.85, throttle: 0.9, brake: 0, handbrake: 1, gear: '3' }, 1 / 60);
   }
   assert.ok(physics.heading < headingBefore, 'Positive steer should decrease heading');
   assert.ok(physics.drifting, 'Handbrake corner at speed should engage drift state');
+  assert.ok(
+    Math.abs(physics.lateralSpeed) > 4.0,
+    `Expected strong drift slip > 4 m/s, got ${physics.lateralSpeed}`
+  );
+  assert.ok(
+    physics.speedKmh > 90,
+    `Expected handbrake drift to maintain speed > 90 km/h, got ${physics.speedKmh}`
+  );
 
   // 4. Knockable cone hurdle collision launches cone
   const cone = physics.hurdles.find((h) => h.type === 'cone');
@@ -112,6 +150,20 @@ test('VehiclePhysics: M5 5-speed sequential gears (1-5), high top speed, drift, 
   assert.ok(
     query.distanceFromCenter <= TRACK_WALL_HALF_WIDTH + 0.01,
     `Expected wall clamp <= ${TRACK_WALL_HALF_WIDTH}, got ${query.distanceFromCenter}`
+  );
+
+  // 6. Track edge & guardrail shoulder does NOT harshly brake the car
+  physics.reset();
+  physics.x = 13.8; // Shoulder apron near guardrail
+  physics.z = 0;
+  physics.vx = 0;
+  physics.vz = -45; // 162 km/h
+  for (let i = 0; i < 15; i++) {
+    physics.step({ steer: 0, throttle: 1, brake: 0, handbrake: 0, gear: '4' }, 1 / 60);
+  }
+  assert.ok(
+    physics.speedKmh >= 162,
+    `Expected car near track edge to keep accelerating cleanly, got ${physics.speedKmh}`
   );
 });
 
@@ -140,4 +192,3 @@ test('RoomManager & LAN discovery: room lifecycle and virtual adapter filtering'
     assert.ok(!iface.address.startsWith('169.254.'), 'Link-local APIPA should be excluded');
   }
 });
-

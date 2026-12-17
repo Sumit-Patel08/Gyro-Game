@@ -10,11 +10,11 @@ function lerp(a, b, t) {
 
 // BMW M5 Competition inspired 5-speed sequential ratios (speed in m/s)
 export const GEAR_SPECS = {
-  '1': { minSpeed: 0, maxSpeed: 21.5, peakAccel: 27.5 },   // ~77 km/h
-  '2': { minSpeed: 8, maxSpeed: 35.0, peakAccel: 22.0 },   // ~126 km/h
-  '3': { minSpeed: 18, maxSpeed: 52.0, peakAccel: 17.8 },  // ~187 km/h
-  '4': { minSpeed: 30, maxSpeed: 69.5, peakAccel: 14.5 },  // ~250 km/h
-  '5': { minSpeed: 44, maxSpeed: 86.5, peakAccel: 11.8 },  // ~311 km/h
+  '1': { minSpeed: 0, maxSpeed: 22.0, peakAccel: 28.0 },   // ~79 km/h
+  '2': { minSpeed: 8, maxSpeed: 36.0, peakAccel: 23.0 },   // ~130 km/h
+  '3': { minSpeed: 18, maxSpeed: 53.0, peakAccel: 19.0 },  // ~191 km/h
+  '4': { minSpeed: 30, maxSpeed: 71.0, peakAccel: 16.0 },  // ~255 km/h
+  '5': { minSpeed: 42, maxSpeed: 87.5, peakAccel: 14.0 },  // ~315 km/h
 };
 
 export const VALID_GEARS = ['R', 'N', '1', '2', '3', '4', '5'];
@@ -122,7 +122,7 @@ export class VehiclePhysics {
     // Align road slope along car forward direction
     const forwardAlignment = fwdX * trackInfo.tangentX + fwdZ * trackInfo.tangentZ;
     const alignedSlope = trackInfo.slope * forwardAlignment;
-    this.roadPitch = lerp(this.roadPitch, Math.atan(alignedSlope), clamp(10 * dt, 0, 1));
+    this.roadPitch = lerp(this.roadPitch, Math.atan(alignedSlope), clamp(8 * dt, 0, 1));
 
     // Longitudinal forces
     let longAccel = -9.81 * alignedSlope * 0.65;
@@ -168,25 +168,29 @@ export class VehiclePhysics {
       }
     }
 
-    if (handbrake && Math.abs(vForward) > 0.08) {
-      longAccel -= Math.sign(vForward) * 20;
+    // Handbrake initiates rear slip/drift with light scrub (does NOT dead-stop the car)
+    if (handbrake && Math.abs(vForward) > 0.5) {
+      const hbDecel = throttle > 0.15 ? 1.8 : 5.0;
+      longAccel -= Math.sign(vForward) * hbDecel;
+    } else if (handbrake && Math.abs(vForward) <= 0.5) {
+      vForward = 0;
     }
 
-    // Rolling resistance & aerodynamic drag (tuned so 5th gear reaches ~305-310 km/h)
-    const surfaceDrag = this.surface === 'grass' ? 1.85 : this.surface === 'kerb' ? 0.35 : 0.14;
-    const aeroDrag = 0.00125 * vForward * Math.abs(vForward);
+    // Paved highway + shoulder apron inside barriers: never brake harshly near track edges
+    const surfaceDrag = this.surface === 'grass' ? 0.04 : this.surface === 'kerb' ? 0.03 : 0.024;
+    const aeroDrag = 0.00102 * vForward * Math.abs(vForward);
     longAccel -= vForward * surfaceDrag + aeroDrag;
 
     vForward += longAccel * dt;
 
-    if (throttle === 0 && Math.abs(vForward) < 0.14 && (brake > 0 || handbrake)) {
+    if (throttle === 0 && Math.abs(vForward) < 0.14 && brake > 0) {
       vForward = 0;
     }
 
     // Speed-sensitive steering (stable at 300 km/h, agile in mountain hairpins)
     const absSpeed = Math.abs(vForward);
     const maxWheelSteer = 0.54;
-    const speedAttenuation = 1 / (1 + absSpeed * 0.028);
+    const speedAttenuation = 1 / (1 + absSpeed * 0.026);
     const targetVisualSteer =
       steerInput * maxWheelSteer * clamp(0.42 + speedAttenuation * 0.58, 0.32, 1);
     this.visualSteerAngle = lerp(this.visualSteerAngle, targetVisualSteer, clamp(15 * dt, 0, 1));
@@ -194,27 +198,38 @@ export class VehiclePhysics {
     const wheelBase = 2.98; // BMW M5 F90 wheelbase
     const steerSensitivity = (absSpeed / wheelBase) * clamp(1.2 - absSpeed * 0.0095, 0.36, 1.2);
     const directionSign = vForward >= -0.05 ? 1 : -1;
-    const driftBoost = handbrake && absSpeed > 6 ? 1.35 : 1.0;
+    const isDriftingInput = handbrake && absSpeed > 4.0;
+    const driftBoost = isDriftingInput ? 1.28 : 1.0;
 
     let targetYawRate = 0;
     if (absSpeed > 0.25) {
       targetYawRate =
         -steerInput * maxWheelSteer * speedAttenuation * steerSensitivity * directionSign * driftBoost;
-      targetYawRate = clamp(targetYawRate, -2.75, 2.75);
+      const maxYaw = isDriftingInput ? 1.85 : 2.55;
+      targetYawRate = clamp(targetYawRate, -maxYaw, maxYaw);
     }
 
-    this.yawRate = lerp(this.yawRate, targetYawRate, clamp((handbrake ? 7.5 : 13) * dt, 0, 1));
-    this.heading += this.yawRate * dt;
+    this.yawRate = lerp(this.yawRate, targetYawRate, clamp((isDriftingInput ? 7.5 : 13) * dt, 0, 1));
+    const dYaw = this.yawRate * dt;
+    this.heading += dYaw;
 
-    // Lateral grip & high-speed drift slip
-    const lateralGrip = handbrake ? 2.3 : this.surface === 'grass' ? 6.2 : 12.0;
+    // Preserve world momentum across yaw rotation so turning kicks the tail out naturally
+    const cosD = Math.cos(dYaw);
+    const sinD = Math.sin(dYaw);
+    const rotForward = vForward * cosD - vLateral * sinD;
+    const rotLateral = vForward * sinD + vLateral * cosD;
+    vForward = rotForward;
+    vLateral = rotLateral;
+
+    // Tire lateral grip: crisp in normal driving, controllable powerslide during handbrake drift
+    const lateralGrip = isDriftingInput ? 2.6 : 9.2;
     vLateral -= vLateral * clamp(lateralGrip * dt, 0, 1);
 
-    if (handbrake && absSpeed > 6 && Math.abs(steerInput) > 0.12) {
-      vLateral += -steerInput * Math.min(absSpeed, 32) * 0.42 * dt;
+    if (isDriftingInput && Math.abs(steerInput) > 0.1) {
+      vLateral += -steerInput * Math.min(absSpeed, 28) * 0.22 * dt;
     }
 
-    this.drifting = Math.abs(vLateral) > 2.4 || (handbrake && absSpeed > 6);
+    this.drifting = Math.abs(vLateral) > 2.2 || (isDriftingInput && Math.abs(steerInput) > 0.1);
 
     // Reconstruct XZ velocity
     const newFwdX = -Math.sin(this.heading);
@@ -242,26 +257,24 @@ export class VehiclePhysics {
 
       const vn = this.vx * nx + this.vz * nz;
       if (vn > 0) {
-        this.impactStrength = clamp(vn / 25, 0.15, 1);
-        this.vx -= 1.25 * vn * nx;
-        this.vz -= 1.25 * vn * nz;
+        this.impactStrength = clamp(vn / 28, 0.12, 0.8);
+        // Asphalt-style wall slide: cancel outward velocity without slamming brakes
+        this.vx -= 1.08 * vn * nx;
+        this.vz -= 1.08 * vn * nz;
+        this.vx *= 0.985;
+        this.vz *= 0.985;
       }
-      this.vx *= 0.85;
-      this.vz *= 0.85;
-      vForward *= 0.85;
     }
 
     // Track Hurdle & Knockable Cone Collisions
     this.resolveHurdleCollisions(dt);
 
-    // Update elevation & suspension pitch/roll
+    // Smooth elevation tracking with zero vertical wheel-rumble bounce
     const finalTrack = this.track.queryPosition(this.x, this.z);
-    const rumbleAmp = this.surface === 'kerb' ? 0.02 : this.surface === 'grass' ? 0.03 : 0;
-    const rumble = rumbleAmp > 0 && absSpeed > 1 ? Math.sin(this.wheelRotation * 3.5) * rumbleAmp : 0;
-    this.y = finalTrack.closestY + rumble;
+    this.y = lerp(this.y, finalTrack.closestY, clamp(28 * dt, 0, 1));
 
     this.speed = this.vx * newFwdX + this.vz * newFwdZ;
-    this.speedKmh = Math.abs(this.speed) * 3.6;
+    this.speedKmh = Math.hypot(this.vx, this.vz) * 3.6;
     this.lateralSpeed = vLateral;
     this.wheelRotation += (this.speed / 0.35) * dt;
 

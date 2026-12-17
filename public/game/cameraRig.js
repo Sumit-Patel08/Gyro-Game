@@ -67,21 +67,19 @@ export class CameraRig {
     const slopeSin = Math.sin(physicsState.roadPitch || 0);
     const speedNorm = clamp(physicsState.speedKmh / 300, 0, 1);
 
-    // Subtle high-speed & collision shake (NFS style)
-    const shakeAmp =
-      (physicsState.impactStrength || 0) * 0.24 + (speedNorm > 0.72 ? (speedNorm - 0.72) * 0.07 : 0);
+    // Impact-only horizontal micro shake (zero vertical bounce at high speed)
+    const shakeAmp = (physicsState.impactStrength || 0) * 0.16;
     const shakeX = shakeAmp > 0 ? (Math.random() - 0.5) * shakeAmp : 0;
-    const shakeY = shakeAmp > 0 ? (Math.random() - 0.5) * shakeAmp : 0;
 
     if (mode === 'hood') {
       this.currentPos.set(
         physicsState.x + fwdX * 0.35 + shakeX * 0.4,
-        physicsState.y + 1.38 + shakeY * 0.4,
+        physicsState.y + 1.32,
         physicsState.z + fwdZ * 0.35
       );
       this.currentLookAt.set(
         physicsState.x + fwdX * 22,
-        physicsState.y + 1.2 + slopeSin * 22,
+        physicsState.y + 1.15 + slopeSin * 22,
         physicsState.z + fwdZ * 22
       );
       this.camera.position.copy(this.currentPos);
@@ -110,19 +108,19 @@ export class CameraRig {
       return;
     }
 
-    // Dynamic NFS/Asphalt-style spring-damped Chase Camera
-    const chaseDist = 6.9 + speedNorm * 1.9;
-    const chaseHeight = 2.55 + speedNorm * 0.35 - slopeSin * 2.2;
+    // Dynamic NFS/Asphalt-style spring-damped Chase Camera (steady vertical tracking)
+    const chaseDist = 6.7 + speedNorm * 1.7;
+    const chaseHeight = 2.45 + speedNorm * 0.25;
 
     const desiredPos = new THREE.Vector3(
       physicsState.x - fwdX * chaseDist + shakeX,
-      physicsState.y + chaseHeight + shakeY,
+      physicsState.y + chaseHeight,
       physicsState.z - fwdZ * chaseDist
     );
     const desiredLook = new THREE.Vector3(
-      physicsState.x + fwdX * 8.0,
-      physicsState.y + 1.15 + slopeSin * 8.0,
-      physicsState.z + fwdZ * 8.0
+      physicsState.x + fwdX * 8.5,
+      physicsState.y + 1.1 + slopeSin * 8.5,
+      physicsState.z + fwdZ * 8.5
     );
 
     const posAlpha = 1 - Math.exp(-9.5 * dt);

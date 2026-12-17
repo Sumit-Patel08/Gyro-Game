@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: localwheel-3d-driving
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: node dist/server/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CLOUD_PROXY
+        value: "true"

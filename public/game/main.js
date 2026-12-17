@@ -6,6 +6,7 @@ const HEARTBEAT_TIMEOUT_MS = 1000;
 const RPM_ARC_MAX_DASH = 302;
 
 const gameViewport = document.getElementById('gameViewport');
+const speedVignette = document.getElementById('speedVignette');
 const lobbyModal = document.getElementById('lobbyModal');
 const closeLobbyBtn = document.getElementById('closeLobbyBtn');
 const hudQrBtn = document.getElementById('hudQrBtn');
@@ -225,6 +226,9 @@ const engine = new DrivingEngine(gameViewport, {
     const kmh = Math.round(physics.speedKmh);
     hudSpeedVal.textContent = String(kmh);
     hudRpmVal.textContent = `${Math.round(physics.rpm)} RPM`;
+    if (speedVignette) {
+      speedVignette.style.opacity = String(Math.min(1, Math.max(0, (kmh - 170) / 130)));
+    }
 
     const rpmFrac = Math.min(1, Math.max(0, (physics.rpm - 800) / 6800));
     hudRpmArc.setAttribute('stroke-dasharray', `${(rpmFrac * RPM_ARC_MAX_DASH).toFixed(1)} 452`);
@@ -299,7 +303,14 @@ async function loadNetworkInfo() {
     certMethodText.textContent = `TLS: ${data.certMethod || 'https'}`;
     interfaceSelect.innerHTML = '';
 
-    if (state.interfaces.length === 0) {
+    if (data.mode === 'cloud') {
+      const opt = document.createElement('option');
+      opt.value = 'cloud';
+      opt.textContent = `Cloud HTTPS — ${data.publicOrigin || window.location.origin}`;
+      interfaceSelect.appendChild(opt);
+      state.selectedIp = 'cloud';
+      networkHint.textContent = 'Running in Cloud Mode — scan the QR code from any phone on any network!';
+    } else if (state.interfaces.length === 0) {
       const opt = document.createElement('option');
       opt.value = '127.0.0.1';
       opt.textContent = 'Localhost fallback (127.0.0.1) — No LAN adapter found';

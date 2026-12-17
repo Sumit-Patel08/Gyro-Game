@@ -21,16 +21,14 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.5",
     "express": "^5.1.0",
     "qrcode": "^1.5.4",
     "selfsigned": "^2.4.1",
     "socket.io": "^4.8.1",
-    "three": "^0.187.0"
-  },
-  "devDependencies": {
-    "@types/express": "^5.0.0",
-    "@types/node": "^22.10.0",
-    "@types/qrcode": "^1.5.5",
+    "three": "^0.187.0",
     "typescript": "^5.7.2"
   }
 }

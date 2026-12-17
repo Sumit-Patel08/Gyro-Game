@@ -2,7 +2,7 @@ import * as THREE from '/vendor/three/three.module.js';
 import { VehiclePhysics } from './physics.js';
 import { TrackSampler } from './track.js';
 import { createCarModel } from './carModel.js';
-import { createWorld } from './world.js';
+import { createSunsetEnvironment, createWorld } from './world.js';
 import { CameraRig } from './cameraRig.js';
 
 const FIXED_DT = 1 / 60;
@@ -32,6 +32,7 @@ export class DrivingEngine {
     canvasContainer.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
+    this.scene.environment = createSunsetEnvironment(this.renderer);
     this.camera = new THREE.PerspectiveCamera(
       58,
       (canvasContainer.clientWidth || window.innerWidth) /

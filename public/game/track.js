@@ -16,9 +16,9 @@ const TRACK_CONTROL_POINTS = [
   { x: -12, y: 0, z: 92 },
 ];
 
-export const TRACK_ROAD_HALF_WIDTH = 10.5;
+export const TRACK_ROAD_HALF_WIDTH = 12.0;
 export const TRACK_KERB_WIDTH = 1.4;
-export const TRACK_WALL_HALF_WIDTH = 14.5;
+export const TRACK_WALL_HALF_WIDTH = 15.0;
 
 function catmullRom(p0, p1, p2, p3, t) {
   const t2 = t * t;
@@ -178,7 +178,7 @@ export function buildTrackHurdles(samples) {
 
 export class TrackSampler {
   constructor() {
-    const { samples, totalLength } = buildTrackSamples(28);
+    const { samples, totalLength } = buildTrackSamples(56);
     this.samples = samples;
     this.totalLength = totalLength;
   }

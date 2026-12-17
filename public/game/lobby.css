@@ -37,6 +37,16 @@ body {
   z-index: 1;
 }
 
+.speed-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at center, transparent 52%, rgba(14, 165, 233, 0.14) 84%, rgba(2, 6, 23, 0.65) 100%);
+  transition: opacity 0.15s linear;
+}
+
 .m-stripe {
   height: 4px;
   border-radius: 6px;
